@@ -1,6 +1,6 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page, type Request, type Route } from '@playwright/test';
 import type { Task } from '../web/src/lib';
 import { readZip, readZipText } from '../web/src/zip';
 
@@ -26,19 +26,44 @@ async function cleanProject(page: Page, request: APIRequestContext, id: string) 
   await request.delete(`/api/projects/${id}`);
 }
 
-/** Fournisseur simulé : joue les réponses données, garde les prompts reçus. */
-async function stubAssistant(page: Page, ...replies: (object | ((prompt: string) => object))[]) {
+const completionHeaders = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+
+function isWelcomeRequest(request: Request): boolean {
+  const system = request.postDataJSON()?.messages?.[0]?.content;
+  return typeof system === 'string' && system.includes('Suggestions d’accueil WorkLogs');
+}
+
+function fulfillCompletion(route: Route, reply: object) {
+  return route.fulfill({ headers: completionHeaders, json: { choices: [{ message: { content: JSON.stringify(reply) } }] } });
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/ai/status', (route) => route.fulfill({
+    headers: completionHeaders,
+    json: { updated_at: '2026-11-30T14:00:00Z', models: [] },
+  }));
+  await page.route('**/chat/completions', (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: completionHeaders });
+    if (isWelcomeRequest(request)) return fulfillCompletion(route, { suggestions: [] });
+    return route.abort();
+  });
+});
+
+/** Fournisseur simulé pour les échanges, avec les prompts reçus. */
+async function stubAssistant(page: Page, ...replies: (object | ((prompt: string) => object | Promise<object>))[]) {
   const prompts: string[] = [];
   await page.route('**/chat/completions', async (route) => {
-    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    const message = route.request().postDataJSON().messages[1].content;
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: completionHeaders });
+    if (isWelcomeRequest(request)) return route.fallback();
+    const message = request.postDataJSON().messages[1].content;
     const prompt: string = typeof message === 'string' ? message
       : message.map((part: { type: string; text?: string }) => part.type === 'text' ? part.text : `[${part.type}]`).join('\n');
     prompts.push(prompt);
     const next = replies.shift();
-    const reply = typeof next === 'function' ? next(prompt) : next ?? { reply: 'Rien de plus.' };
-    return route.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify(reply) } }] } });
+    const reply = typeof next === 'function' ? await next(prompt) : next ?? { reply: 'Rien de plus.' };
+    return fulfillCompletion(route, reply);
   });
   return prompts;
 }
@@ -132,6 +157,173 @@ test('assistant sur ordinateur : espace de travail, proposition appliquée en ba
     await expect(page.getByLabel('Titre de l’entrée')).toHaveValue('Réglage de la pompe');
   } finally {
     await cleanProject(page, request, project.id);
+  }
+});
+
+test('assistant : génère les suggestions à l’ouverture et envoie celle sélectionnée', async ({ page }) => {
+  const initial = [
+    'Fais le point sur mes échéances',
+    'Retrouve mes décisions récentes',
+    'Résume les tâches d’aujourd’hui',
+    'Repère mes notes sans catégorie',
+  ];
+  const refreshed = [
+    'Quelles décisions attendent un suivi ?',
+    'Aide-moi à préparer le bilan du jour',
+    'Retrouve les procédures du journal',
+    'Liste les tâches à planifier',
+  ];
+  const selected = refreshed[1];
+  const reply = 'Le bilan du jour est prêt.';
+  const prompts = await stubAssistant(page, { reply });
+  let welcomeRequests = 0;
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/chat/completions', async (route) => {
+    const request = route.request();
+    if (request.method() === 'OPTIONS' || !isWelcomeRequest(request)) return route.fallback();
+    welcomeRequests++;
+    expect(JSON.parse(request.postDataJSON().messages[1].content)).toEqual({
+      hasProject: expect.any(Boolean),
+      hasOpenEntry: expect.any(Boolean),
+      previous: welcomeRequests === 1 ? [] : initial,
+    });
+    if (welcomeRequests === 1) {
+      await delayed;
+      return fulfillCompletion(route, { suggestions: initial });
+    }
+    return fulfillCompletion(route, { suggestions: refreshed });
+  });
+  try {
+    await page.goto('/');
+    expect(welcomeRequests).toBe(0);
+    const opener = page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true });
+    await opener.click();
+    const chat = assistant(page);
+    const suggestions = chat.getByRole('list', { name: 'Demandes suggérées' }).getByRole('button');
+    await expect.poll(() => welcomeRequests).toBe(1);
+    await expect(suggestions).toHaveCount(4);
+    await expect(chat.getByRole('button', { name: 'Quelles tâches sont en retard ?', exact: true })).toBeEnabled();
+    expect(prompts).toHaveLength(0);
+
+    release();
+    await expect(suggestions).toHaveText(initial);
+    await page.keyboard.press('Escape');
+    await expect(chat).toBeHidden();
+    await opener.click();
+    await expect(suggestions).toHaveText(refreshed);
+    expect(welcomeRequests).toBe(2);
+
+    await chat.getByRole('button', { name: selected, exact: true }).click();
+    await expect(chat.getByRole('group', { name: 'Ton message', exact: true })).toHaveText(selected);
+    await expect(chat.getByText(reply, { exact: true })).toBeVisible();
+    expect(welcomeRequests).toBe(2);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain(`Demande :\n${selected}`);
+    for (const other of refreshed.filter((option) => option !== selected)) expect(prompts[0]).not.toContain(other);
+  } finally {
+    release();
+  }
+});
+
+test('assistant : lit, copie et poursuit une réponse Markdown', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.addInitScript(() => localStorage.setItem('worklogs-ai-key', 'cle-e2e'));
+  const imageUrl = 'https://example.org/assistant-illustration.png';
+  let imageRequests = 0;
+  await page.route(imageUrl, (route) => {
+    imageRequests++;
+    return route.abort();
+  });
+  const reply = [
+    '## Priorités de l’atelier',
+    'Il reste **deux contrôles** avant la reprise.',
+    '- Relever la pression\n- Vérifier la vanne',
+    '[Consulter le registre](https://example.org/registre)',
+    `![Illustration externe](${imageUrl})`,
+  ].join('\n\n');
+  const followUp = 'Prépare une liste de vérification';
+  const prompts = await stubAssistant(page, { reply, suggestions: [followUp] }, { reply: 'La liste est prête.' });
+  await page.goto('/');
+  await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
+  const chat = assistant(page);
+  const log = chat.getByRole('log');
+  const field = messageField(page);
+  await field.fill('Que faut-il vérifier avant la reprise ?');
+  await field.press('Enter');
+
+  await expect(log.getByRole('heading', { name: 'Priorités de l’atelier' })).toBeVisible();
+  await expect(log.locator('strong', { hasText: 'deux contrôles' })).toBeVisible();
+  await expect(log.getByRole('listitem').filter({ hasText: 'Relever la pression' })).toBeVisible();
+  await expect(log.getByRole('link', { name: 'Consulter le registre' })).toHaveAttribute('href', 'https://example.org/registre');
+  await expect(log.getByRole('img', { name: 'Illustration externe' })).toHaveCount(0);
+  expect(imageRequests).toBe(0);
+
+  await chat.getByRole('button', { name: 'Copier la réponse', exact: true }).click();
+  await expect(chat.getByRole('button', { name: 'Réponse copiée', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(reply);
+
+  const suggestion = chat.getByRole('button', { name: followUp, exact: true });
+  await suggestion.click();
+  await expect(log.getByText('La liste est prête.', { exact: true })).toBeVisible();
+  await expect(suggestion).toHaveCount(0);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain(followUp);
+  expect(prompts[1]).toContain('Priorités de l’atelier');
+});
+
+test('assistant à 320 px : conserve la lecture du fil et rejoint le dernier message', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('worklogs-ai-key', 'cle-e2e'));
+  await page.setViewportSize({ width: 320, height: 640 });
+  const firstQuestion = 'Quels contrôles restent à faire ?';
+  const ending = 'Ouvre le registre de maintenance après le dernier contrôle.';
+  const reply = [
+    '## État des contrôles',
+    ...Array.from({ length: 16 }, (_, index) => `Contrôle ${index + 1}. Relève la pression et compare-la au registre avant l’intervention.`),
+    ending,
+  ].join('\n\n');
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => { release = resolve; });
+  const prompts = await stubAssistant(page, { reply }, async () => {
+    await delayed;
+    return { reply: 'La mesure finale est prête.' };
+  });
+  try {
+    await page.goto('/');
+    await page.locator('.project-strip').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
+    const chat = assistant(page);
+    const log = chat.getByRole('log');
+    const field = messageField(page);
+    const send = chat.getByRole('button', { name: 'Envoyer', exact: true });
+    const jump = chat.getByRole('button', { name: 'Aller au dernier message', exact: true });
+    await field.fill(firstQuestion);
+    await send.click();
+
+    await expect(log.getByRole('heading', { name: 'État des contrôles' })).toBeInViewport();
+    await expect(log.getByText(ending, { exact: true })).not.toBeInViewport();
+    await jump.click();
+    await expect(log.getByText(ending, { exact: true })).toBeInViewport();
+    await expect(jump).toBeHidden();
+
+    await field.fill('Et la mesure finale ?');
+    await send.click();
+    await expect.poll(() => prompts.length).toBe(2);
+    await log.evaluate((element) => { element.scrollTop = 0; });
+    const first = log.getByText(firstQuestion, { exact: true });
+    await expect(first).toBeInViewport();
+    await expect(jump).toBeVisible();
+
+    release();
+    const newest = log.getByText('La mesure finale est prête.', { exact: true });
+    await expect(newest).toBeAttached();
+    await expect(first).toBeInViewport();
+    await expect(newest).not.toBeInViewport();
+    await jump.click();
+    await expect(newest).toBeInViewport();
+    await expect(field).toBeInViewport();
+    await expectNoOverflow(page);
+  } finally {
+    release();
   }
 });
 
@@ -257,15 +449,16 @@ test('une conversation visible à la fois et les recherches continuent pendant l
   const firstReply = new Promise<void>((resolve) => { releaseFirst = resolve; });
   const received: string[] = [];
   await page.route('**/chat/completions', async (route) => {
-    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    const prompt = route.request().postDataJSON().messages[1].content as string;
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: completionHeaders });
+    if (isWelcomeRequest(request)) return route.fallback();
+    const prompt = request.postDataJSON().messages[1].content as string;
     received.push(prompt);
     const first = prompt.includes('Liste du premier chantier');
     if (first) await firstReply;
     const reply = first ? 'Premier chantier prêt.'
       : prompt.includes('Confirme le second chantier') ? 'Le second chantier est confirmé.' : 'Second chantier prêt.';
-    return route.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify({ reply }) } }] } });
+    return fulfillCompletion(route, { reply });
   });
   try {
     await page.goto('/');
@@ -892,6 +1085,7 @@ test('l’assistant sans clé lit une image et un extrait de PDF dans le même m
   await page.route('**/chat/completions', async (route) => {
     const request = route.request();
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (isWelcomeRequest(request)) return route.fallback();
     expect(request.url()).toBe('https://worklogs-google.cocodexcocoder.workers.dev/ai/chat/completions');
     expect(await request.headerValue('authorization')).toBeNull();
     const body = request.postDataJSON();
@@ -902,7 +1096,7 @@ test('l’assistant sans clé lit une image et un extrait de PDF dans le même m
     ]);
     expect(body.messages[1].content[0].text).not.toContain('%PDF-');
     inference++;
-    return route.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify({ reply: 'La pression cible est de trois bars.' }) } }] } });
+    return fulfillCompletion(route, { reply: 'La pression cible est de trois bars.' });
   });
   await page.goto('/');
   await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
@@ -1035,9 +1229,10 @@ test('à l’ouverture, la consigne se lit dans les deux thèmes ; l’impressio
 test('à 320 px, un motif d’erreur insécable reste dans le journal', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('worklogs-ai-key', 'cle-e2e'));
   await page.route('**/chat/completions', (route) => {
-    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
-    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    return route.fulfill({ status: 400, headers, json: { error: { message: 'GenerateContentRequest.generation_config.thinking_config.thinking_budget: invalide' } } });
+    const request = route.request();
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: completionHeaders });
+    if (isWelcomeRequest(request)) return route.fallback();
+    return route.fulfill({ status: 400, headers: completionHeaders, json: { error: { message: 'GenerateContentRequest.generation_config.thinking_config.thinking_budget: invalide' } } });
   });
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto('/');

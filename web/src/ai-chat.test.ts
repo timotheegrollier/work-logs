@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { pacificDay, readAiUsage, recordAiUsage, saveDailyLimit } from './ai-budget';
-import { applyChatProposal, askAssistant, MAX_CHAT_MESSAGE, type ChatProposal } from './ai-chat';
+import { applyChatProposal, askAssistant, generateChatStarters, MAX_CHAT_MESSAGE, type ChatProposal } from './ai-chat';
 import { createChatLink, MAX_CHAT_ATTACHMENTS, type ChatAttachment } from './ai-chat-attachments';
 import { saveProjectAiBrief } from './ai-context';
 import { AiCancelled, DEFAULT_AI_ENDPOINT, DEFAULT_AI_MODEL, GEMINI_AI_ENDPOINT, localToday, resetAiFallbackMemory, saveGoogleAiConsent, type AiSettings } from './ai-suggest';
@@ -74,6 +74,41 @@ const titles = (prompt: string, heading = 'Tâches') => lines(prompt, heading).m
 const legacyGeminiModel = 'gemini-3-flash-preview';
 const ask = (input: Partial<Parameters<typeof askAssistant>[1]> = {}, options: AiSettings = settings) => askAssistant(options, { text: 'bonjour', history: [], projectId: '', ...input });
 const json = (value: unknown) => JSON.stringify(value);
+
+describe('suggestions d’accueil', () => {
+  test('prépare quatre demandes propres et nouvelles avec le seul contexte générique', async () => {
+    const state = mockState({ tasks: [task('t1', { title: 'Tâche confidentielle' })] });
+    const calls = stubAi(json({ suggestions: [
+      'FAIS LE POINT SUR MES TÂCHES.', null, '<img src=x>', '- Prépare mon bilan', 'R'.repeat(81),
+      ' Résume  la note ouverte. ', 'Résume la note ouverte', 'Organise ma journée',
+      'Prépare une checklist de suivi', 'Aide-moi à retrouver une décision', 'Fais le bilan de ma semaine',
+    ] }));
+    const previous = ['Fais le point sur mes tâches', 'https://example.test'];
+    const result = await generateChatStarters({ ...settings, profile: 'Profil confidentiel' }, { hasProject: true, hasOpenEntry: true, previous });
+    expect(result).toEqual(['Résume la note ouverte.', 'Organise ma journée', 'Prépare une checklist de suivi', 'Aide-moi à retrouver une décision']);
+    expect(state).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(system(calls[0])).toContain('Suggestions d’accueil WorkLogs');
+    expect(JSON.parse(user(calls[0]))).toEqual({ hasProject: true, hasOpenEntry: true, previous: ['Fais le point sur mes tâches'] });
+    expect(readAiUsage()).toMatchObject({ requests: 1, background: 1 });
+  });
+
+  test('laisse le budget des demandes explicites disponible après le plafond automatique', async () => {
+    mockState();
+    saveDailyLimit(12);
+    for (let index = 0; index < 4; index++) recordAiUsage(100, true);
+    const calls = stubAi(json({ reply: 'Bonjour.' }));
+    await expect(generateChatStarters(settings, { hasProject: false, hasOpenEntry: false, previous: [] })).rejects.toThrow('Actualisation automatique suspendue');
+    expect(calls).toHaveLength(0);
+    await expect(ask()).resolves.toMatchObject({ reply: 'Bonjour.' });
+    expect(readAiUsage()).toMatchObject({ requests: 5, background: 4 });
+  });
+
+  test('rend un lot vide si le fournisseur répond sans propositions', async () => {
+    stubAi('La journée commence.');
+    await expect(generateChatStarters(settings, { hasProject: false, hasOpenEntry: false, previous: [] })).resolves.toEqual([]);
+  });
+});
 
 describe('pièces jointes de la conversation', () => {
   test('garde le code collé et les fichiers récents, en donnant la priorité aux nouvelles pièces', async () => {
@@ -617,8 +652,12 @@ describe('lecture locale et classement', () => {
     expect(system(calls[0])).toContain('N’invente');
     expect(system(calls[0])).toContain('supprimer ou archiver');
     expect(system(calls[0])).toContain('dates relatives');
-    expect(system(calls[0])).toContain('texte brut sans Markdown');
-    expect(system(calls[0])).toContain('Markdown sans HTML ni images');
+    expect(system(calls[0])).toContain('Commence par la réponse concrète');
+    expect(system(calls[0])).toContain('Appuie les faits sur les données lues');
+    expect(system(calls[0])).toContain('Une priorité ou une échéance ne prouve aucun prérequis technique');
+    expect(system(calls[0])).toContain('donne les étapes suivantes dans une liste numérotée');
+    expect(system(calls[0])).toContain('Réserve la clarification à « question » et les relances facultatives à « suggestions »');
+    expect(system(calls[0])).toContain('Utilise du Markdown sans HTML ni images.');
     expect(system(calls[0])).toContain('Donne à chaque nouvelle tâche des sous-tâches');
     expect(system(calls[0])).toContain('"checklist_updates":[{"n":1,"checked":true}]');
     expect(system(calls[0])).toContain('{"reply":"…","show_tasks":[n],"show_documents":[n],"actions":[…],"search":["mot"],"suggestions":["…"]}');
@@ -804,7 +843,8 @@ describe('réponse du modèle', () => {
     expect(system(calls[1])).toContain('avant les actions, avec 2 à');
     expect(system(calls[1])).toContain('Si la cible, l’endroit ou le format restent ambigus, demande avant d’agir.');
     expect(system(calls[1])).toContain('Si la demande est précise, avance.');
-    expect(system(calls[1])).toContain('Un message court ou vague (« alors ? ») porte sur le contexte affiché');
+    expect(system(calls[1])).toContain('Réponds simplement aux salutations et aux remerciements. Rattache les relances courtes à l’échange en cours.');
+    expect(system(calls[1])).toContain('Si une demande de suivi (« alors ? ») n’a pas d’autre sujet, fais le point sur la note ouverte et les tâches en cours');
     expect(system(calls[1])).toContain('checklist → cases « - [ ] »');
     expect(system(calls[1])).toContain('jamais de puces ordinaires après une checklist');
     expect(result.question).toEqual(question);
@@ -824,7 +864,7 @@ describe('réponse du modèle', () => {
     });
     expect(calls).toHaveLength(1);
     expect(state).not.toHaveBeenCalledWith('vanne');
-    expect(system(calls[0])).toContain('Reprends les réponses précédentes');
+    expect(system(calls[0])).toContain('La demande actuelle prime sur l’objectif initial.');
   });
 
   test('suites proposées : texte court, sans doublon, trois au plus, et aucune à côté d’une question', async () => {
@@ -970,19 +1010,30 @@ describe('réponse du modèle', () => {
     expect(answer.documents.map(({ id }) => id)).toEqual(['e1']);
   });
 
-  test('la réponse est tronquée à 2 000 caractères, sans perdre ses sauts de ligne', async () => {
+  test('garde telle quelle la structure Markdown d’une réponse détaillée', async () => {
+    mockState({ entries: [entry('e1', { title: 'Contrôle du bassin' })] });
+    const details = 'Consigne à appliquer pendant le contrôle. '.repeat(60).trim();
+    const reply = `Vérifie d’abord **le débit**.\n\n## Étapes du contrôle\n\n1. Coupe la pompe.\n2. Relève le débit.\n\n${details}\n\nSource : « Contrôle du bassin ».`;
+    stubAi(json({ reply, show_documents: [1], suggestions: ['Prépare la checklist du contrôle'] }));
+    const answer = await ask({ text: 'Détaille le contrôle du bassin' });
+    expect(answer.reply).toBe(reply);
+    expect(answer.documents.map(({ id }) => id)).toEqual(['e1']);
+    expect(answer.suggestions).toEqual(['Prépare la checklist du contrôle']);
+  });
+
+  test('la réponse est tronquée à 4 000 caractères, sans perdre ses sauts de ligne', async () => {
     mockState();
-    stubAi(json({ reply: `A\nB${'c'.repeat(3000)}` }));
+    stubAi(json({ reply: `A\nB${'c'.repeat(5000)}` }));
     const { reply } = await ask();
-    expect(reply).toHaveLength(2000);
+    expect(reply).toHaveLength(4000);
     expect(reply.startsWith('A\nB')).toBe(true);
     expect(reply.endsWith('…')).toBe(true);
   });
 
-  test('une réponse vide reste lisible, avec ou sans action', async () => {
+  test('sans texte, une proposition suffit ; une réponse sans résultat est signalée', async () => {
     mockState();
     stubAi(json({ actions: [{ kind: 'create_task', title: 'Acheter' }] }), json({ reply: '' }));
-    expect((await ask()).reply).toBe('Voici ce que je te propose.');
+    expect(await ask()).toMatchObject({ reply: '', proposals: [{ title: 'Acheter' }] });
     expect((await ask()).reply).toBe('Réponse vide de l’IA : reformule ta demande.');
   });
 });
@@ -1301,7 +1352,7 @@ describe('repli local', () => {
     const calls = stubAi();
     const answer = await ask({ text: 'pompe' }, { ...settings, key: ' ' });
     expect(calls).toHaveLength(0);
-    expect(answer).toEqual(expect.objectContaining({ usedAi: false, reply: 'Recherche locale : 13 résultats.', proposals: [], notice: expect.stringMatching(/Aucune IA intégrée/) }));
+    expect(answer).toEqual(expect.objectContaining({ usedAi: false, reply: 'La recherche locale a trouvé 8 tâches et 5 documents.', proposals: [], notice: expect.stringMatching(/Aucune IA intégrée/) }));
     expect(answer.tasks).toHaveLength(8);
     expect(answer.documents).toHaveLength(5);
     expect(answer.tasks.map(({ id }) => id)).not.toContain('hors');
@@ -1327,13 +1378,13 @@ describe('repli local', () => {
     expect(calls).toHaveLength(1);
     expect(answer.usedAi).toBe(false);
     expect(answer.notice).toContain(reason);
-    expect(answer.reply).toBe('Recherche locale : 13 résultats.');
+    expect(answer.reply).toBe('La recherche locale a trouvé 8 tâches et 5 documents.');
   });
 
   test('un seul résultat au singulier, zéro si rien ne correspond', async () => {
     mockState({ tasks: [task('t1', { title: 'Pompe' }), task('t2', { title: 'Sans rapport' })] });
-    expect((await ask({ text: 'pompe' }, { ...settings, key: '' })).reply).toBe('Recherche locale : 1 résultat.');
-    expect((await ask({ text: 'inexistant' }, { ...settings, key: '' })).reply).toBe('Recherche locale : 0 résultat.');
+    expect((await ask({ text: 'pompe' }, { ...settings, key: '' })).reply).toBe('La recherche locale a trouvé 1 tâche.');
+    expect((await ask({ text: 'inexistant' }, { ...settings, key: '' })).reply).toBe('La recherche locale n’a trouvé aucun résultat.');
   });
 
   test('sans IA, titre le sujet local unique avec son projet, même si sa note principale figure aussi dans les résultats', async () => {
@@ -1345,7 +1396,7 @@ describe('repli local', () => {
     });
     const local = { ...settings, key: '' };
     const found = await ask({ text: 'hydraulique', projectId: 'p1', needsConversationTitle: true }, local);
-    expect(found).toMatchObject({ usedAi: false, reply: 'Recherche locale : 2 résultats.', conversationTitle: 'Contrôle hydraulique — Serre' });
+    expect(found).toMatchObject({ usedAi: false, reply: 'La recherche locale a trouvé 1 tâche et 1 document.', conversationTitle: 'Contrôle hydraulique — Serre' });
     const missing = await ask({ text: 'facture', projectId: 'p1', needsConversationTitle: true }, local);
     expect(missing).not.toHaveProperty('conversationTitle');
   });
@@ -1359,7 +1410,7 @@ describe('repli local', () => {
   test('zéro résultat si rien ne correspond, même dans le projet affiché', async () => {
     mockState({ projects: [project('p1', 'Atelier')], tasks: [task('t1', { title: 'Classer les devis', project_id: 'p1', priority: 'high', status: 'doing', pinned: 1 })] });
     const answer = await ask({ text: 'Où est la facture fournisseur ?', projectId: 'p1' }, { ...settings, key: '' });
-    expect(answer.reply).toBe('Recherche locale : 0 résultat.');
+    expect(answer.reply).toBe('La recherche locale n’a trouvé aucun résultat.');
     expect(answer.tasks).toEqual([]);
   });
 
@@ -1392,7 +1443,7 @@ describe('repli local', () => {
     const answer = await ask({ text }, { ...settings, key: '' });
     expect(answer.tasks.map(({ id }) => id)).toEqual(['utile']);
     expect(answer.documents.map(({ id }) => id)).toEqual(['doc']);
-    expect(answer.reply).toBe('Recherche locale : 2 résultats.');
+    expect(answer.reply).toBe('La recherche locale a trouvé 1 tâche et 1 document.');
   });
 
   test('avec une clé aussi, le mot tel quel fait entrer tâche et document dans le prompt, devant le reste', async () => {
@@ -1425,7 +1476,7 @@ describe('repli local', () => {
     const history = [{ role: 'user' as const, text: 'Les pompes ?' }, { role: 'assistant' as const, text: [...pompes.map((name) => `[affiché] « ${name} »`), 'Voici.'].join('\n') }];
     const answer = await ask({ text, history });
     expect(answer.usedAi).toBe(false);
-    expect(answer.reply).toBe('Recherche locale : 2 résultats.');
+    expect(answer.reply).toBe('La recherche locale a trouvé 1 tâche et 1 document.');
     expect(answer.tasks.map(({ id }) => id)).toEqual(['cible']);
     expect(answer.documents.map(({ id }) => id)).toEqual(['corps']);
   });
@@ -1439,7 +1490,7 @@ describe('repli local', () => {
     mockState({ tasks: [...recent, task('cible', { title, status: 'done' })] });
     stubAi(aiResponse('', 503));
     const answer = await ask({ text, history: [{ role: 'user', text: 'Les pompes ?' }, { role: 'assistant', text: '[affiché] « Réparer pompe relevage »\nVoici.' }] });
-    expect(answer.reply).toBe('Recherche locale : 1 résultat.');
+    expect(answer.reply).toBe('La recherche locale a trouvé 1 tâche.');
     expect(answer.tasks.map(({ id }) => id)).toEqual(['cible']);
   });
 
@@ -1548,6 +1599,19 @@ describe('lecture et préparation des procédures du partage', () => {
     expect(answer.sharedDocuments).toHaveLength(1);
     expect(answer.notice).toContain('Autoriser l’envoi d’extraits');
     expect(user(calls[2])).not.toContain('avant de restaurer');
+    expect(content).not.toHaveBeenCalled();
+  });
+
+  test('en cas de panne après la recherche partagée, indique les fichiers retrouvés', async () => {
+    const { content } = setupShare();
+    const calls = stubAi(json({ shared_search: ['sauvegarde'] }), aiResponse('', 503));
+    const answer = await ask({ text: 'Retrouve la procédure de sauvegarde.' });
+    expect(calls).toHaveLength(2);
+    expect(answer).toMatchObject({
+      usedAi: false,
+      reply: 'La recherche locale a trouvé 1 fichier partagé.',
+      sharedDocuments: [{ path: file.path, title: file.name }],
+    });
     expect(content).not.toHaveBeenCalled();
   });
 

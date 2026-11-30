@@ -992,9 +992,11 @@ describe('panneaux repliables', () => {
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Vue d’ensemble des tâches' }));
     await user.click(await screen.findByRole('button', { name: /^Relancer le client — à faire/ }));
-    await waitFor(() => expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue('Relancer le client'));
-    expect(document.getElementById('workspace-journal')).toHaveClass('shows-tasks');
-    expect(within(board()).getByRole('button', { name: 'Relancer le client' })).toHaveAttribute('aria-current', 'true');
+    await waitFor(() => {
+      expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue('Relancer le client');
+      expect(document.getElementById('workspace-journal')).toHaveClass('shows-tasks');
+      expect(within(board()).getByRole('button', { name: 'Relancer le client' })).toHaveAttribute('aria-current', 'true');
+    });
   });
 
   test('au lancement, la note libre la plus récente s’ouvre plutôt qu’une note de tâche plus récente', async () => {

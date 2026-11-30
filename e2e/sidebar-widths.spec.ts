@@ -29,6 +29,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('redimensionne l’assistant au pointeur et au clavier et mémorise sa largeur', async ({ page }) => {
+  await page.route('**/chat/completions', (route) => route.abort());
   const opener = page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true });
   const chat = page.getByRole('dialog', { name: 'Assistant IA', exact: true });
   const resize = chat.getByRole('separator', { name: 'Redimensionner le panneau de l’assistant' });

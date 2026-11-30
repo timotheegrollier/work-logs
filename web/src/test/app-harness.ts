@@ -72,7 +72,14 @@ export function mockAiSuggest(content: string) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('chat/completions')) {
-      if (init?.body) aiBodies.push(JSON.parse(init.body as string));
+      if (init?.body) {
+        const body = JSON.parse(init.body as string);
+        const system = body.messages?.[0]?.content;
+        if (typeof system === 'string' && system.includes('Suggestions d’accueil WorkLogs')) {
+          return Response.json({ choices: [{ message: { content: '{"suggestions":[]}' } }] });
+        }
+        aiBodies.push(body);
+      }
       return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content } }] }) } as Response;
     }
     return diverted(input, init);

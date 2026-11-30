@@ -1,5 +1,15 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Refonte de l’assistant IA et suggestions d’accueil — 2026-11-30, v0.97.0
+
+- Le fil affiche les réponses en Markdown assaini et permet de les copier. Les résultats et les
+  actions à confirmer ont leurs propres cartes. Le défilement conserve la position de lecture.
+- À l’ouverture d’un fil vide, l’IA renouvelle jusqu’à quatre suggestions. Les exemples locaux
+  restent utilisables pendant l’actualisation. Cette demande utilise le quota de fond et transmet
+  seulement deux repères (projet sélectionné, note ouverte) et les suggestions précédentes.
+- Recette locale verte avec 2 305 tests, dont un échec attendu. Le renouvellement a aussi été
+  vérifié avec le service WorkLogs sur des données fictives.
+
 ## Assistant IA : réponses pertinentes, titres exacts, étapes claires — 2026-11-27, v0.96.0
 
 - **Jamais « tâche1 » / « tâche2 »** : la consigne système (`web/src/ai-chat.ts`) impose de désigner

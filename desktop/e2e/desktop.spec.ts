@@ -237,7 +237,9 @@ test('assistant IA : le titre et l’historique survivent au redémarrage', asyn
   await page.route('**/chat/completions', async (route) => {
     const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    return route.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify({ reply, conversation_title: title }) } }] } });
+    const starters = route.request().postDataJSON().messages[0].content.includes('Suggestions d’accueil WorkLogs');
+    const answer = starters ? { suggestions: [] } : { reply, conversation_title: title };
+    return route.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify(answer) } }] } });
   });
   const openAssistant = () => page.getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
   const chat = () => page.getByRole('dialog', { name: 'Assistant IA', exact: true });
@@ -247,6 +249,9 @@ test('assistant IA : le titre et l’historique survivent au redémarrage', asyn
   await field.press('Enter');
   await expect(chat().getByRole('heading', { name: title, exact: true })).toBeVisible();
   await expect(chat().getByText(reply, { exact: true })).toBeVisible();
+  await chat().getByRole('button', { name: 'Copier la réponse' }).click();
+  await expect(chat().getByRole('button', { name: 'Réponse copiée' })).toBeVisible();
+  expect(await application!.evaluate(({ clipboard }) => clipboard.readText())).toBe(reply);
 
   const closed = application!.waitForEvent('close');
   await application!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());

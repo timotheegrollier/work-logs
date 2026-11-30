@@ -1,7 +1,7 @@
 import { useRef, type ComponentProps } from 'react';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { applyChatProposal, askAssistant, type ChatAnswer, type ChatProposal } from '../ai-chat';
+import { applyChatProposal, askAssistant, generateChatStarters, type ChatAnswer, type ChatProposal } from '../ai-chat';
 import { AiCancelled } from '../ai-suggest';
 import type { EntrySummary, Task } from '../lib';
 import { AiChat } from './AiChat';
@@ -9,10 +9,14 @@ import { AiChat } from './AiChat';
 vi.mock('../ai-chat', async (importOriginal) => ({
   ...await importOriginal<typeof import('../ai-chat')>(),
   askAssistant: vi.fn(),
+  generateChatStarters: vi.fn(),
   applyChatProposal: vi.fn(),
 }));
 const ask = vi.mocked(askAssistant);
+const generateStarters = vi.mocked(generateChatStarters);
 const applyProposal = vi.mocked(applyChatProposal);
+
+beforeEach(() => { generateStarters.mockResolvedValue([]); });
 
 afterEach(() => {
   vi.resetAllMocks();
@@ -75,12 +79,12 @@ async function answered(value: ChatAnswer, question = 'Une question') {
 const proposalButton = (name: string) => chat().getByRole('button', { name });
 
 describe('assistant : conversation', () => {
-  test('le pied du panneau nomme le modèle choisi par le Worker pour la dernière réponse', () => {
+  test('le pied du panneau nomme le dernier modèle choisi par le Worker', () => {
     render(<Host />);
     const usage = document.querySelector('.ai-chat-usage')!;
-    expect(usage).not.toHaveTextContent('Dernière réponse');
+    expect(usage).not.toHaveTextContent('Dernier modèle utilisé');
     act(() => { window.dispatchEvent(new CustomEvent('worklogs:ai-used', { detail: { model: 'gemini-3.5-flash-lite' } })); });
-    expect(usage).toHaveTextContent('Dernière réponse : Gemini 3.5 Flash-Lite');
+    expect(usage).toHaveTextContent('Dernier modèle utilisé : Gemini 3.5 Flash-Lite');
   });
 
   test('l’historique garde ce qui était affiché, dans l’ordre de l’écran : « et la deuxième ? » a un référent', async () => {
@@ -91,16 +95,22 @@ describe('assistant : conversation', () => {
     expect(ask.mock.calls.at(-1)![1].history[1].text).toBe('[proposée] Créer la tâche « A »\n[affiché] « Réparer la pompe »\n[affiché] « Réglage de la pompe »\n[affiché] « Vidange »\nVoici.');
   });
 
-  test('Entrée envoie, Maj+Entrée va à la ligne, et une réponse reste du texte brut', async () => {
+  test('Entrée envoie, Maj+Entrée va à la ligne et la réponse affiche du Markdown assaini', async () => {
     render(<Host />);
     expect(field()).toHaveFocus();
     fireEvent.change(field(), { target: { value: 'Première ligne' } });
     fireEvent.keyDown(field(), { key: 'Enter', shiftKey: true });
     expect(ask).not.toHaveBeenCalled();
 
-    ask.mockResolvedValueOnce(answer({ reply: '<img src=x onerror=alert(1)> ![image](https://exemple.test/x.png)', notice: '1 action écartée : statut inconnu.' }));
+    ask.mockResolvedValueOnce(answer({
+      reply: '## Prochaines étapes\n\n- **Commander le joint**\n- [Guide](https://exemple.test/guide)\n\n<img src=x onerror=alert(1)> ![image](https://exemple.test/x.png)\n\n[Lien trompeur](/api/export)',
+      notice: '1 action écartée : statut inconnu.',
+    }));
     fireEvent.keyDown(field(), { key: 'Enter' });
-    expect(await chat().findByText('<img src=x onerror=alert(1)> ![image](https://exemple.test/x.png)')).toBeInTheDocument();
+    expect(await log().findByRole('heading', { name: 'Prochaines étapes' })).toBeInTheDocument();
+    expect(log().getByText('Commander le joint').tagName).toBe('STRONG');
+    expect(log().getByRole('link', { name: 'Guide' })).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(log().getByText('Lien trompeur')).not.toHaveAttribute('href');
     expect(dialog().querySelector('img')).toBeNull();
     expect(chat().getByText('1 action écartée : statut inconnu.')).toBeInTheDocument();
     expect(field()).toHaveValue('');
@@ -178,7 +188,8 @@ describe('assistant : conversation', () => {
     say('Une question');
     expect(chat().getByRole('status')).toHaveTextContent('L’assistant cherche');
     fireEvent.change(field(), { target: { value: 'La suivante' } });
-    expect(chat().getByRole('button', { name: 'Envoyer' })).toBeDisabled();
+    expect(chat().queryByRole('button', { name: 'Envoyer' })).not.toBeInTheDocument();
+    expect(chat().getByRole('button', { name: 'Arrêter la demande IA' })).toBeEnabled();
     fireEvent.keyDown(field(), { key: 'Enter' });
     expect(ask).toHaveBeenCalledOnce();
     expect(field()).toHaveValue('La suivante');
@@ -199,10 +210,11 @@ describe('assistant : conversation', () => {
     expect(ask.mock.calls.at(-1)![1].history).toEqual([{ role: 'user', text: 'Question 1' }, { role: 'assistant', text: 'Première réponse.' }]);
   });
 
-  test('« Arrêter » coupe la demande sans alerte et rend le champ', async () => {
+  test('« Arrêter » rend le champ, garde le brouillon et permet de réessayer le même message', async () => {
     render(<Host />);
     pendingAnswer();
     say('Une question');
+    fireEvent.change(field(), { target: { value: 'Une autre idée' } });
     const signal = ask.mock.calls[0][0].signal!;
     expect(signal.aborted).toBe(false);
     fireEvent.click(chat().getByRole('button', { name: 'Arrêter la demande IA' }));
@@ -212,6 +224,11 @@ describe('assistant : conversation', () => {
     expect(chat().queryByRole('button', { name: 'Arrêter la demande IA' })).not.toBeInTheDocument();
     expect(field()).toHaveFocus();
     expect(log().getByText('Une question')).toBeInTheDocument();
+    ask.mockResolvedValueOnce(answer());
+    fireEvent.click(chat().getByRole('button', { name: 'Réessayer la demande' }));
+    expect(await log().findByText('Réponse de l’assistant.')).toBeInTheDocument();
+    expect(ask.mock.calls[1][1].text).toBe('Une question');
+    expect(field()).toHaveValue('Une autre idée');
   });
 
   test('une erreur de lecture s’affiche dans le journal', async () => {
@@ -233,6 +250,27 @@ describe('assistant : conversation', () => {
     expect(ask.mock.calls[0][1].text).toBe('Quelles tâches sont en retard ?');
     expect(field()).toHaveValue('');
     expect(chat().queryByRole('list', { name: 'Demandes suggérées' })).not.toBeInTheDocument();
+  });
+
+  test('ouvrir un fil vide prépare les suggestions, écrire un message annule la préparation', async () => {
+    const view = render(<Host open={false} />);
+    expect(generateStarters).not.toHaveBeenCalled();
+    let resolve!: (prompts: string[]) => void;
+    generateStarters.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    view.rerender(<Host />);
+    const [settings, scope] = generateStarters.mock.calls[0];
+    expect(scope).toEqual({ hasProject: true, hasOpenEntry: true, previous: [] });
+    expect(scope).not.toHaveProperty('openTitle');
+    expect(chat().getByRole('status')).toHaveTextContent('Actualisation des suggestions');
+    expect(chat().getByRole('button', { name: 'Quelles tâches sont en retard ?' })).toBeEnabled();
+    expect(ask).not.toHaveBeenCalled();
+    await answered(answer(), 'Mon message');
+    expect(settings.signal?.aborted).toBe(true);
+    await act(async () => resolve(['Une idée tardive']));
+    expect(chat().queryByText('Une idée tardive')).not.toBeInTheDocument();
+    view.rerender(<Host open={false} />);
+    view.rerender(<Host />);
+    expect(generateStarters).toHaveBeenCalledOnce();
   });
 
   test('les suites proposées après une réponse partent d’un clic, sous la dernière réponse seulement', async () => {

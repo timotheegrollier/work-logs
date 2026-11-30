@@ -69,7 +69,7 @@ const MAX_CATEGORIES = 40;
 const MAX_ACTIONS = 20;
 const MAX_TITLE = 240;
 const MAX_CONVERSATION_TITLE = 80;
-const MAX_REPLY = 2000;
+const MAX_REPLY = 4000;
 const MAX_QUESTION = 300;
 const MAX_OPTIONS = 6;
 const MAX_OPTION = 100;
@@ -87,6 +87,8 @@ const PDF_PREPARATION_TIMEOUT_MS = 15_000;
 const MAX_SOURCE_READS = 2;
 const MAX_SUGGESTIONS = 3;
 const MAX_SUGGESTION = 80;
+const MAX_CHAT_STARTERS = 4;
+const CHAT_STARTERS_TIMEOUT_MS = 8_000;
 /** Un terme part en query string : démesuré, le serveur refuse la lecture et le message échoue. */
 const MAX_SEARCH_TERM = 100;
 /** Titres coupés dans le prompt seulement : la validation et les libellés gardent le titre entier. */
@@ -120,16 +122,26 @@ Hors périmètre : supprimer ou archiver tâche/projet, lire Google Docs ou les 
 Réponds uniquement par un objet JSON, sans commentaire :
 {"reply":"…","show_tasks":[n],"show_documents":[n],"actions":[…],"search":["mot"],"suggestions":["…"]}
 « suggestions » : 0 à 3 suites courtes, écrites comme l’utilisateur les taperait, seulement si elles lui font gagner du temps.
-Clarifie ce qui change le résultat (cible, rubrique, format, livrable, périmètre) : lis le contexte, puis pose la « question » utile {"text":"…","options":[]} avant les actions, avec 2 à ${MAX_OPTIONS} choix concrets et « multiple »: true si cumulables. Si la cible, l’endroit ou le format restent ambigus, demande avant d’agir. Si la demande est précise, avance. Un message court ou vague (« alors ? ») porte sur le contexte affiché : fais le point sur la note ouverte et les tâches en cours, puis propose l’action suivante, sans seulement demander quoi faire. Reprends les réponses précédentes ; la demande actuelle prime sur l’objectif initial.
+Clarifie ce qui change le résultat (cible, rubrique, format, livrable, périmètre) : lis le contexte, puis pose la « question » utile {"text":"…","options":[]} avant les actions, avec 2 à ${MAX_OPTIONS} choix concrets et « multiple »: true si cumulables. Si la cible, l’endroit ou le format restent ambigus, demande avant d’agir. Si la demande est précise, avance.
+Réponds simplement aux salutations et aux remerciements. Rattache les relances courtes à l’échange en cours. Si une demande de suivi (« alors ? ») n’a pas d’autre sujet, fais le point sur la note ouverte et les tâches en cours, puis propose l’étape suivante. La demande actuelle prime sur l’objectif initial.
 Lectures : « shared_search » (3 termes), « shared_list » (true : dossiers), « read_entries » (numéros locaux), « read_shared » (numéros du partage), « show_shared » (à afficher).
 Lis seulement si nécessaire, puis propose. Pour créer sur le partage, repère la destination avec « shared_list » ou « shared_search ».
-« reply » en français clair et concis, en texte brut sans Markdown ni codes internes. Réponds précisément à la demande, appuyé sur les données fournies : ne répète pas la demande, n’invente rien, dis clairement quand tu ne trouves pas ou quand il manque une information.
-Désigne TOUJOURS chaque tâche, note, procédure ou document par son titre exact recopié entre « », tel qu’il apparaît dans les listes : jamais par un numéro ou un code interne. Formulations à éviter dans « reply » : « tâche1 », « tâche 2 », « Tâche n°3 », « T1 », « n », « numéro N », « document1 », « D1 », « P1 », « C1 ». Les numéros ne servent que dans les champs JSON (« n », « project », « category », « show_tasks », « show_documents », « read_entries »…), jamais dans « reply ».
-« show_tasks » et « show_documents » affichent ces éléments. « search » prend 3 mots pour la recherche locale.`;
+Dans « reply », tutoie en français par défaut. Commence par la réponse concrète, sans préambule ni répétition. Développe les points utiles à la demande.
+Utilise du Markdown sans HTML ni images. Aère les paragraphes. Si un ordre est demandé, annonce la première action et sa raison, puis donne les étapes suivantes dans une liste numérotée. Emploie « ## », les tableaux et le gras quand la lecture y gagne.
+Appuie les faits sur les données lues. Une priorité ou une échéance ne prouve aucun prérequis technique. Si les sources ne l’établissent pas, présente l’ordre comme un conseil. Cite les titres exacts et les liens fournis.
+Pour une proposition, résume le bénéfice dans « reply » et garde les détails dans « actions ». Réserve la clarification à « question » et les relances facultatives à « suggestions ».
+Cite chaque tâche, note, procédure ou document par son titre exact entre « » sans reformuler ni changer le type. Les numéros et codes internes (« tâche1 », « n°2 », « T1 », « D1 », « P1 », « C1 ») sont réservés au protocole JSON.
+Exemple de formulation : commence par **« Vérifier les accès »**, dont l’échéance est dépassée.
+Renseigne « show_tasks », « show_documents » ou « show_shared » pour chaque résultat cité à ouvrir. « search » prend 3 mots pour la recherche locale.`;
 const CONVERSATION_TITLE_PROMPT = `Ajoute « conversation_title » au JSON : un titre descriptif de 3 à 8 mots pour le sujet principal de l’échange, en texte brut et dans la langue de la demande.
 Nomme le projet s’il concerne ce sujet. Appuie-toi sur la demande et les échanges précédents.
 Si le sujet est encore indéfini, omets le titre.`;
 const SEARCH_DONE = 'La recherche a déjà été faite, ses résultats sont à la fin des listes. « search » est interdit désormais : réponds avec ce que tu as, et dis-le si cela ne suffit pas.';
+const CHAT_STARTERS_PROMPT = `Suggestions d’accueil WorkLogs
+Écris exactement ${MAX_CHAT_STARTERS} demandes en français, comme l’utilisateur les taperait. Chacune tient en une phrase de ${MAX_SUGGESTION} caractères au plus, utilisable au clic et centrée sur une action concrète.
+Choisis quatre usages différents parmi les échéances, les blocages, la planification, la recherche dans le journal, les bilans, les checklists, les procédures ou le classement. Les demandes dans « previous » sont déjà apparues. Change d’objectif ou de sujet, ne les reformule pas.
+Propose une demande liée au projet affiché ou à la note ouverte uniquement si le repère correspondant vaut true. N’invente aucun nom, titre ni fait. Utilise du texte brut sans lien, liste numérotée ni balise.
+Renvoie uniquement l’objet JSON {"suggestions":["…","…","…","…"]}.`;
 
 interface Scored<T> { item: T; score: number }
 interface ChatContext {
@@ -970,6 +982,31 @@ function readSuggestions(raw: unknown, tasks: readonly Task[] = [], documents: r
   return [...kept.values()];
 }
 
+function readChatStarters(raw: unknown): Map<string, string> {
+  const starters = new Map<string, string>();
+  if (!Array.isArray(raw)) return starters;
+  for (const value of raw.slice(0, MAX_CHAT_STARTERS * 3)) {
+    if (typeof value !== 'string') continue;
+    const text = value.trim().replace(/\s+/g, ' ');
+    if (text.length > MAX_SUGGESTION || !/\p{L}/u.test(text)
+      || !/^[\p{L}\p{M}\p{N} ,.'’!?…–—«»()\-]+$/u.test(text)
+      || /^(?:[-–—]|\d+[.)])\s/u.test(text) || /\bwww\./iu.test(text)) continue;
+    const key = text.normalize('NFD').toLowerCase().replace(/[\p{M}\p{P}\s]/gu, '');
+    if (!starters.has(key)) starters.set(key, text);
+  }
+  return starters;
+}
+
+export async function generateChatStarters(settings: AiSettings, input: { hasProject: boolean; hasOpenEntry: boolean; previous: string[] }): Promise<string[]> {
+  const previous = readChatStarters(input.previous.slice(-MAX_CHAT_STARTERS));
+  // Seuls des booléens de contexte et les exemples génériques déjà montrés partent au modèle.
+  const context = JSON.stringify({ hasProject: input.hasProject, hasOpenEntry: input.hasOpenEntry, previous: [...previous.values()] });
+  const raw = await postChatCompletions({ ...settings, background: true }, 'les suggestions d’accueil', CHAT_STARTERS_PROMPT,
+    context, 320, CHAT_STARTERS_TIMEOUT_MS, { json: true, effort: 'minimal', only: true });
+  const starters = readChatStarters(replyObject(raw, ['suggestions'])?.suggestions);
+  return [...starters].filter(([key]) => !previous.has(key)).slice(0, MAX_CHAT_STARTERS).map(([, text]) => text);
+}
+
 const TASK_REF_KEYWORDS = 'tâche|tâches|tache|taches|task|tasks';
 const DOCUMENT_REF_KEYWORDS = 'document|documents|doc|docs';
 const INTERNAL_REF_PREFIX = '[-–—\\s]*(?:n[°o]\\.?\\s*|num[ée]ro\\s*|#)?';
@@ -1065,7 +1102,7 @@ function readAnswer(raw: string, value: Record<string, unknown> | null, context:
   // Une question a déjà ses choix : pas de suites à côté.
   const suggestions = question ? [] : readSuggestions(value.suggestions, context.tasks, context.documents);
   return {
-    reply: question ? reply : reply || (hasResults ? 'Voici ce que je te propose.' : EMPTY_REPLY),
+    reply: reply || (question || hasResults ? '' : EMPTY_REPLY),
     notice: [...new Set(context.readingNotices), ...(dropped.length ? [`${dropped.length} action${dropped.length > 1 ? 's' : ''} écartée${dropped.length > 1 ? 's' : ''} : ${[...new Set(dropped)].join(' ; ')}.`] : [])].join(' '),
     tasks, documents, proposals, usedAi: true,
     ...(question && { question }),
@@ -1340,8 +1377,16 @@ export async function askAssistant(settings: AiSettings, input: ChatInput): Prom
     const matched = taskIds(asked);
     const tasks = rankTasks(unique(read.flatMap((item) => item.tasks)).filter(({ id, title }) => matched.has(id) || overlap(title, own) > 0), own, input.projectId, today).sort((a, b) => b.score - a.score).slice(0, 8).map(({ item }) => item);
     const documents = rankDocuments(unique(read.flatMap((item) => item.entries)), own, new Set(asked.flatMap((item) => item.entries.map(({ id }) => id)))).slice(0, 5).map(({ item }) => item);
-    const count = tasks.length + documents.length;
     const sharedDocuments = context.sharedFiles.map(({ path, name }) => ({ path, title: name }));
+    const resultGroups = [
+      [tasks.length, 'tâche', 'tâches'],
+      [documents.length, 'document', 'documents'],
+      [sharedDocuments.length, 'fichier partagé', 'fichiers partagés'],
+    ] as const;
+    const matches = resultGroups.flatMap(([count, singular, plural]) => count ? [`${count} ${count === 1 ? singular : plural}`] : []);
+    const reply = matches.length
+      ? `La recherche locale a trouvé ${new Intl.ListFormat('fr').format(matches)}.`
+      : 'La recherche locale n’a trouvé aucun résultat.';
     const singleTask = tasks.length === 1 ? tasks[0] : undefined;
     const separateDocuments = documents.filter(({ id }) => id !== singleTask?.entry_id);
     const subject = input.needsConversationTitle && tasks.length + separateDocuments.length + sharedDocuments.length === 1
@@ -1349,7 +1394,7 @@ export async function askAssistant(settings: AiSettings, input: ChatInput): Prom
     const subjectProject = subject && 'project_id' in subject ? state.projects.find(({ id }) => id === subject.project_id) : undefined;
     const conversationTitle = subject && readConversationTitle(subjectProject ? `${subject.title} — ${subjectProject.name}` : subject.title);
     return {
-      reply: `Recherche locale : ${count} résultat${count > 1 ? 's' : ''}.`, notice: [cause.message, ...new Set(context.readingNotices)].join(' '), tasks, documents, proposals: [], usedAi: false,
+      reply, notice: [cause.message, ...new Set(context.readingNotices)].join(' '), tasks, documents, proposals: [], usedAi: false,
       ...(context.unreadAttachmentIds.length && { unreadAttachmentIds: context.unreadAttachmentIds }),
       ...(conversationTitle && { conversationTitle }),
       ...(sharedDocuments.length > 0 && { sharedDocuments }),

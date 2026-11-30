@@ -77,6 +77,28 @@ export function renderAiProposal(proposal: string, original: string): string {
   return body.innerHTML;
 }
 
+/** Les réponses acceptent le Markdown, sans HTML fourni par le modèle ni chargement automatique. */
+export function renderChatReply(reply: string): string {
+  const renderer = new marked.Renderer();
+  renderer.html = () => '';
+  renderer.image = () => '';
+  renderer.checkbox = ({ checked }) => checked ? '☑ ' : '☐ ';
+  const html = marked.parse(reply, { async: false, renderer });
+  const body = DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: ['a', 'blockquote', 'br', 'code', 'del', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'li', 'ol', 'p', 'pre', 'strong', 'table', 'tbody', 'td', 'th', 'thead', 'ul'],
+    ALLOWED_ATTR: ['href', 'start', 'title'],
+    ALLOWED_URI_REGEXP: /^https?:\/\//i,
+    ALLOW_ARIA_ATTR: false,
+    ALLOW_DATA_ATTR: false,
+    RETURN_DOM: true,
+  }) as HTMLElement;
+  body.querySelectorAll('a[href]').forEach((link) => {
+    link.setAttribute('target', '_blank');
+    link.setAttribute('rel', 'noopener noreferrer');
+  });
+  return body.innerHTML;
+}
+
 /** Sur les jetons : `<VirtualHost>` dans un bloc de code n'est pas du HTML. */
 export function hasHtmlOrImage(source: string): boolean {
   let found = false;

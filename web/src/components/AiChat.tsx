@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { aiUsageLabel } from '../ai-budget';
 import { AI_USED_EVENT, aiModelName } from '../ai-status';
-import { applyChatProposal, askAssistant, MAX_CHAT_MESSAGE, type ChatHistoryItem, type ChatProposal, type ChatQuestion } from '../ai-chat';
+import { applyChatProposal, askAssistant, generateChatStarters, MAX_CHAT_MESSAGE, type ChatHistoryItem, type ChatProposal, type ChatQuestion } from '../ai-chat';
 import { chatAttachmentBytes, createChatLink, MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_BYTES, readChatAttachment, type ChatAttachment } from '../ai-chat-attachments';
 import { AiCancelled, aiDailyDefault, readAiSettings, truncate } from '../ai-suggest';
 import { COLUMNS, type Task } from '../lib';
+import { renderChatReply } from '../markdown';
 import { readChatConversations, writeChatConversations, type ChatProposalItem, type ChatSession, type ChatTurn } from '../store/chat-conversations';
 import { ColumnResizer } from './ColumnResizer';
 
@@ -41,11 +42,38 @@ const conversationActivity = (session: ChatSession) => isRunning(session) ? 'Rec
 const PROPOSAL_WORDS: Record<ChatProposalItem['status'], string> = { open: 'proposée', applying: 'en cours', applied: 'appliquée', ignored: 'ignorée', failed: 'échouée' };
 /** Départs proposés dans une conversation vide : un clic envoie la demande. */
 const QUICK_PROMPTS = [
-  'Quelles tâches sont en retard ?',
-  'Qu’est-ce qui est en cours ?',
-  'Résume ma semaine de travail',
-  'Quelles tâches n’ont pas encore de projet ?',
-];
+  { prompt: 'Quelles tâches sont en retard ?', icon: 'clock' },
+  { prompt: 'Qu’est-ce qui est en cours ?', icon: 'list' },
+  { prompt: 'Résume ma semaine de travail', icon: 'calendar' },
+  { prompt: 'Quelles tâches n’ont pas encore de projet ?', icon: 'folder' },
+] as const;
+const CHAT_ICONS = {
+  sparkle: 'M12 2.5 14.6 9.4 21.5 12l-6.9 2.6-2.6 6.9-2.6-6.9L2.5 12l6.9-2.6L12 2.5Z',
+  history: 'M3.5 5.5h17v13h-17zM9 5.5v13',
+  close: 'm6 6 12 12M18 6 6 18',
+  add: 'M12 5v14M5 12h14',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
+  list: 'm3 6 1 1 2-2m-3 7 1 1 2-2m-3 7 1 1 2-2M10 6h10m-10 6h10m-10 6h7',
+  calendar: 'M4 5.5h16v15H4zM4 10h16M8 3.5v4m8-4v4M8 15h4',
+  folder: 'M3 19V5h6l2 2h10v12z',
+  next: 'M5 12h14m-5-5 5 5-5 5',
+  down: 'M12 5v14m-5-5 5 5 5-5',
+  attach: 'm9 15 6.5-6.5a2 2 0 0 1 3 3L10 20a4 4 0 0 1-5.7-5.7l8.8-8.8',
+  link: 'm10 13 4-4m-4 7-1 1a3.5 3.5 0 1 1-5-5l4-4a3.5 3.5 0 0 1 5 0m-2 8a3.5 3.5 0 0 0 5 0l4-4a3.5 3.5 0 0 0-5-5l-1 1',
+  send: 'M12 19V5m-6 6 6-6 6 6',
+  stop: 'M7 7h10v10H7z',
+  copy: 'M8 8h12v12H8zM16 4H4v12',
+  check: 'm5 12 4 4 10-10',
+};
+
+function ChatIcon({ name }: { name: keyof typeof CHAT_ICONS }) {
+  return <svg className="ai-chat-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={CHAT_ICONS[name]} /></svg>;
+}
+
+function ChatMark({ welcome = false }: { welcome?: boolean }) {
+  return <span className={`ai-chat-mark${welcome ? ' ai-chat-empty-mark' : ''}`}><ChatIcon name="sparkle" /></span>;
+}
 type ProposalTarget = { item: ChatProposalItem; index: number };
 interface AttachmentFeedback { reading?: boolean; error?: string }
 const attachmentCountError = `Tu peux joindre jusqu’à ${MAX_CHAT_ATTACHMENTS} fichiers ou liens par message.`;
@@ -98,10 +126,36 @@ export function AiChat({ open, projectId, categoryId, openTitle, openEntryId, co
   const [showSidebar, setShowSidebar] = useState(false);
   const [width, setWidth] = useState(readChatWidth);
   const active = sessions.find(({ id }) => id === activeId) ?? sessions[0];
+  const [starterResult, setStarterResult] = useState<{ hasProject: boolean; hasOpenEntry: boolean; prompts: string[] }>();
+  const [starterStatus, setStarterStatus] = useState('');
+  const previousStarters = useRef<string[]>([]);
+  const needsStarters = open && historyLoaded && active.turns.length === 0;
+  const hasProject = Boolean(projectId);
+  const hasOpenEntry = Boolean(openEntryId || openTitle);
+  const generatedStarters = starterResult?.hasProject === hasProject && starterResult.hasOpenEntry === hasOpenEntry
+    ? starterResult.prompts
+    : [];
   const mobileSidebar = compact && showSidebar;
   const inProgress = sessions.filter(conversationActivity).length;
   const latestOnChanged = useRef(onChanged);
   latestOnChanged.current = onChanged;
+  useEffect(() => {
+    if (!needsStarters) return;
+    const controller = new AbortController();
+    setStarterStatus('Actualisation des suggestions…');
+    void generateChatStarters({ ...readAiSettings(), signal: controller.signal }, {
+      hasProject, hasOpenEntry, previous: previousStarters.current,
+    }).then((prompts) => {
+      if (controller.signal.aborted) return;
+      setStarterStatus(prompts.length ? 'Suggestions actualisées' : '');
+      if (!prompts.length) return;
+      previousStarters.current = prompts;
+      setStarterResult({ hasProject, hasOpenEntry, prompts });
+    }, () => {
+      if (!controller.signal.aborted) setStarterStatus('');
+    });
+    return () => controller.abort();
+  }, [needsStarters, active.id, hasProject, hasOpenEntry]);
   useEffect(() => {
     try {
       if (width === CHAT_DEFAULT_WIDTH) localStorage.removeItem(CHAT_WIDTH_KEY);
@@ -403,30 +457,34 @@ export function AiChat({ open, projectId, categoryId, openTitle, openEntryId, co
   if (!open || !historyLoaded) return null;
   const close = () => { setShowSidebar(false); onClose(); };
   const maxWidth = Math.max(CHAT_MIN_WIDTH, Math.min(CHAT_MAX_WIDTH, window.innerWidth));
+  const starterPrompts = [...new Set([...generatedStarters, ...QUICK_PROMPTS.map(({ prompt }) => prompt)])].slice(0, QUICK_PROMPTS.length);
   return createPortal((
     <dialog id={CHAT_PANEL_ID} className="settings-dialog ai-chat-dialog no-print" aria-label="Assistant IA" aria-modal="true"
       style={{ '--ai-chat-width': `${width}px` } as CSSProperties} ref={dialogRef} onCancel={(event) => { event.preventDefault(); close(); }}>
       {!compact && <ColumnResizer side="right" area="ai-chat" label="Redimensionner le panneau de l’assistant"
         panelId={CHAT_PANEL_ID} min={CHAT_MIN_WIDTH} max={maxWidth} value={Math.min(width, maxWidth)} onChange={setWidth} />}
       <header className="ai-chat-header">
-        <h2>Assistant IA</h2>
+        <div className="ai-chat-brand"><ChatMark /><h2>Assistant IA</h2></div>
         <div className="ai-chat-header-actions">
           {compact && (
-            <button className="ghost" type="button" ref={sidebarToggleRef} aria-expanded={mobileSidebar} onClick={() => {
+            <button className="ghost" type="button" ref={sidebarToggleRef} aria-expanded={mobileSidebar} aria-controls="ai-chat-conversations" onClick={() => {
               focusNewPane.current = true;
               setShowSidebar(!mobileSidebar);
-            }}>{mobileSidebar ? 'Revenir au chat' : 'Conversations'}</button>
+            }}><ChatIcon name="history" />{mobileSidebar ? 'Revenir au chat' : 'Conversations'}</button>
           )}
-          <button className="ghost" type="button" aria-label="Fermer l’assistant" ref={closeRef} onClick={close}>Fermer</button>
+          <button className="ghost ai-chat-close" type="button" aria-label="Fermer l’assistant" title="Fermer l’assistant (Échap)" ref={closeRef} onClick={close}>
+            <ChatIcon name="close" />
+          </button>
         </div>
       </header>
       {historyError && <p className="ai-chat-storage-error error" role="alert">{historyError}</p>}
 
       <div className={'ai-chat-workspace' + (compact ? ' is-compact' : '')}>
-        <nav className="ai-chat-sidebar" ref={sidebarRef} aria-label="Conversations" hidden={compact && !mobileSidebar}>
+        <nav className="ai-chat-sidebar" id="ai-chat-conversations" ref={sidebarRef} aria-label="Conversations" hidden={compact && !mobileSidebar}>
           <button className="ghost ai-chat-new" type="button" aria-label="Nouvelle conversation" onClick={addConversation}>
-            <span aria-hidden="true">＋</span> Nouvelle conversation
+            <ChatIcon name="add" /> Nouvelle conversation
           </button>
+          <p className="ai-chat-history-label">Conversations</p>
           <ul className="ai-chat-session-list">
             {sessions.map((session) => {
               const activity = conversationActivity(session);
@@ -451,7 +509,7 @@ export function AiChat({ open, projectId, categoryId, openTitle, openEntryId, co
           </ul>
           <p className="ai-chat-usage ai-hint">
             {aiUsageLabel(aiDailyDefault(readAiSettings()))}
-            {lastModel && ` · Dernière réponse : ${aiModelName(lastModel)}`}
+            {lastModel && ` · Dernier modèle utilisé : ${aiModelName(lastModel)}`}
           </p>
         </nav>
 
@@ -460,7 +518,9 @@ export function AiChat({ open, projectId, categoryId, openTitle, openEntryId, co
             <ChatPane
               key={session.id}
               session={session}
-              hidden={session.id !== active.id}
+              hidden={mobileSidebar || session.id !== active.id}
+              starterPrompts={starterPrompts}
+              starterStatus={starterStatus}
               onFocus={() => setActiveId(session.id)}
               onSend={(choice) => void send(session.id, choice)}
               onRetry={(turn) => void send(session.id, undefined, turn)}
@@ -495,12 +555,63 @@ function WorkingIcon() {
   return <span className="ai-chat-working-icon" aria-hidden="true" />;
 }
 
+function nearLastMessage(log: HTMLElement) {
+  return log.scrollHeight - log.clientHeight - log.scrollTop <= 48;
+}
+
+function ChatReply({ reply }: { reply: string }) {
+  const html = useMemo(() => renderChatReply(reply), [reply]);
+  return <div className="ai-chat-reply prose" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function copyFromClick(text: string): boolean {
+  // Electron refuse l’API asynchrone. Le clic peut écrire via l’événement copy natif.
+  const onCopy = (event: ClipboardEvent) => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+  };
+  document.addEventListener('copy', onCopy);
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    document.removeEventListener('copy', onCopy);
+  }
+}
+
+function CopyChatReply({ reply }: { reply: string }) {
+  const [feedback, setFeedback] = useState('');
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copy = async () => {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(reply);
+      copied = true;
+    } catch {
+      copied = copyFromClick(reply);
+    }
+    setFeedback(copied ? 'Réponse copiée' : 'Impossible de copier la réponse');
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setFeedback(''), 2500);
+  };
+  const label = feedback || 'Copier la réponse';
+  return <button className="ghost" type="button" aria-label={label} title={label} onClick={() => void copy()}>
+    <ChatIcon name={feedback === 'Réponse copiée' ? 'check' : 'copy'} />
+    <span aria-live="polite">{feedback || 'Copier'}</span>
+  </button>;
+}
+
 function ChatPane({
-  session, hidden, onFocus, onSend, onRetry, progress, onStop, onDraft, attachmentFeedback, onFiles, onLink, onForget,
+  session, hidden, starterPrompts, starterStatus, onFocus, onSend, onRetry, progress, onStop, onDraft, attachmentFeedback, onFiles, onLink, onForget,
   onAllowShared, onApply, onIgnore, onRemove, canRemove, compact, navigation,
 }: {
   session: ChatSession;
   hidden: boolean;
+  starterPrompts: string[];
+  starterStatus: string;
   onFocus: () => void;
   onSend: (choice?: string) => void;
   onRetry: (turn: ChatTurn) => void;
@@ -520,12 +631,17 @@ function ChatPane({
   navigation: ChatNavigation;
 }) {
   const logRef = useRef<HTMLDivElement>(null);
-  const lastTurnRef = useRef<HTMLDivElement>(null);
+  const lastAnswerRef = useRef<HTMLDivElement>(null);
+  const lastSeen = useRef<{ id: number; busy: boolean }>(undefined);
+  const following = useRef(true);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const filesRef = useRef<HTMLInputElement>(null);
+  const [showJump, setShowJump] = useState(false);
   const [showLink, setShowLink] = useState(false);
   const [link, setLink] = useState('');
   const { id, turns, draft, draftAttachments, allowSharedContent } = session;
+  const lastTurn = turns.at(-1);
+  const lastTurnId = lastTurn?.id;
   const linkFieldId = `ai-chat-link-${id}`;
   const busy = isRunning(session);
   const activity = conversationActivity(session);
@@ -541,12 +657,39 @@ function ChatPane({
   const submit = () => {
     if (canSend) onSend();
   };
-  useEffect(() => {
-    if (hidden) return;
+  useLayoutEffect(() => {
     const log = logRef.current;
-    const last = lastTurnRef.current;
-    if (log && last) log.scrollTop += last.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
-  }, [turns.length, busy, hidden]);
+    if (hidden || !log || lastTurnId === undefined) return;
+    const previous = lastSeen.current;
+    if (previous?.id !== lastTurnId || (previous.busy && following.current)) {
+      const answer = lastAnswerRef.current;
+      const end = log.scrollHeight - log.clientHeight;
+      // Pour une réponse plus haute que le fil, conserver son début à l’écran.
+      const start = answer && !busy
+        ? log.scrollTop + answer.getBoundingClientRect().top - log.getBoundingClientRect().top - 16
+        : end;
+      log.scrollTop = Math.min(start, end);
+      following.current = nearLastMessage(log);
+    }
+    setShowJump(!nearLastMessage(log));
+    lastSeen.current = { id: lastTurnId, busy };
+  }, [lastTurnId, busy, progress, hidden]);
+  useEffect(() => {
+    const log = logRef.current;
+    if (hidden || !log?.firstElementChild || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => setShowJump(!nearLastMessage(log)));
+    observer.observe(log);
+    observer.observe(log.firstElementChild);
+    return () => observer.disconnect();
+  }, [hidden]);
+  const jumpToEnd = () => {
+    const log = logRef.current;
+    if (!log) return;
+    log.scrollTop = log.scrollHeight;
+    log.focus({ preventScroll: true });
+    following.current = true;
+    setShowJump(false);
+  };
 
   return (
     <section className="ai-chat-pane" id={`ai-chat-pane-${id}`} data-conversation={id} hidden={hidden} aria-label={conversationName(id)} onFocusCapture={onFocus}
@@ -569,87 +712,115 @@ function ChatPane({
         </div>
         <button className="ghost ai-chat-remove" type="button" aria-label="Effacer la conversation" disabled={!canRemove} onClick={onRemove}>Effacer</button>
       </header>
-      <div className="ai-chat-log" role="log" aria-label="Conversation avec l’assistant" aria-busy={busy} ref={logRef}>
-        <div className="ai-chat-log-content">
-          {turns.length === 0 && (
-            <div className="ai-chat-empty">
-              <p className="ai-chat-empty-title"><span aria-hidden="true">✨</span> Par où commencer ?</p>
-              <p>Cherche une tâche, une note ou une procédure. Demande un ajout, un classement ou un changement de statut. Rien n’est écrit sans ton clic.</p>
-              <ul className="ai-chat-suggestions" aria-label="Demandes suggérées">
-                {QUICK_PROMPTS.map((prompt) => (
-                  <li key={prompt}>
-                    <button className="ghost" type="button" disabled={busy || reading} onClick={() => { focusField(); onSend(prompt); }}>{prompt}</button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {turns.map((turn) => {
-            const { answer } = turn;
-            const targets = (answer?.proposals ?? []).map((item, index) => ({ item, index })).filter(({ item }) => item.status === 'open' || item.status === 'failed');
-            return (
-              <div className="ai-chat-turn" key={turn.id} ref={turn === turns.at(-1) ? lastTurnRef : undefined}>
-                {turn.question && <p className="ai-chat-bubble is-user">{turn.question}</p>}
-                {turn.attachments?.length ? <ChatAttachments attachments={turn.attachments} unreadIds={answer?.unreadAttachmentIds} /> : null}
-                {turn.stopped && <p className="ai-hint">Demande arrêtée.</p>}
-                {turn.error && (
-                  <div className="ai-chat-error">
-                    <p className="error" role="alert">{turn.error}</p>
-                    {turn === turns.at(-1) && !busy && (
-                      <button className="ghost" type="button" disabled={reading} onClick={() => onRetry(turn)}>Réessayer la demande</button>
-                    )}
-                  </div>
-                )}
-                {answer && <>
-                  {Boolean(answer.activity?.length) && (
-                    <details className="ai-chat-activity">
-                      <summary>Étapes de l’assistant</summary>
-                      <ol>{answer.activity?.map((step, index) => <li key={index}>{step}</li>)}</ol>
-                    </details>
-                  )}
-                  {answer.reply && answer.reply !== answer.question?.text && <p className="ai-chat-bubble">{answer.reply}</p>}
-                  {answer.question && <ChatQuestionCard question={answer.question}
-                    onReply={turn === turns.at(-1) && !busy && !reading ? (choice) => {
-                      focusField();
-                      onSend(choice);
-                    } : undefined}
-                    onFreeReply={() => fieldRef.current?.focus()}
-                  />}
-                  {turn === turns.at(-1) && !busy && !reading && Boolean(answer.suggestions?.length) && (
-                    <ul className="ai-chat-suggestions is-followups" aria-label="Suites suggérées">
-                      {answer.suggestions?.map((suggestion) => (
-                        <li key={suggestion}>
-                          <button className="ghost" type="button" onClick={() => { focusField(); onSend(suggestion); }}>{suggestion}</button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {answer.notice && <p className="notice">{answer.notice}</p>}
-                  <ChatResults answer={answer} navigation={navigation} />
-                  {answer.proposals.length > 0 && (
-                    <ul className="ai-action-list ai-chat-proposals">
-                      {answer.proposals.map((item, index) => (
-                        <ChatProposalRow key={index} item={item} navigation={navigation}
-                          onApply={() => { focusField(); onApply(turn.id, [{ item, index }]); }}
-                          onIgnore={() => { focusField(); onIgnore(turn.id, index); }}
-                        />
-                      ))}
-                    </ul>
-                  )}
-                  {targets.length >= 2 && <button className="task-primary ai-chat-apply-all" type="button" onClick={() => { focusField(); onApply(turn.id, targets); }}>Tout appliquer ({targets.length})</button>}
-                </>}
+      <div className="ai-chat-log-frame">
+        <div className="ai-chat-log" role="log" aria-label="Conversation avec l’assistant" aria-busy={busy} tabIndex={0} ref={logRef}
+          onScroll={(event) => {
+            following.current = nearLastMessage(event.currentTarget);
+            setShowJump(!following.current);
+          }}>
+          <div className="ai-chat-log-content">
+            {turns.length === 0 && (
+              <div className="ai-chat-empty">
+                <ChatMark welcome />
+                <h4 className="ai-chat-empty-title">Par où commencer ?</h4>
+                <p>Retrouve tes tâches, tes notes et tes procédures. Rien n’est écrit sans ton clic.</p>
+                <p className="ai-chat-starter-status" role="status">{starterStatus}</p>
+                <ul className="ai-chat-suggestions" aria-label="Demandes suggérées">
+                  {starterPrompts.map((prompt, index) => (
+                    <li key={index}>
+                      <button className="ghost" type="button" disabled={busy || reading} onClick={() => { focusField(); onSend(prompt); }}>
+                        <span className="ai-chat-starter-icon"><ChatIcon name={QUICK_PROMPTS[index].icon} /></span>
+                        <span className="ai-chat-starter-title">{prompt}</span>
+                        <span className="ai-chat-starter-arrow"><ChatIcon name="next" /></span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
-            );
-          })}
+            )}
+            {turns.map((turn) => {
+              const { answer } = turn;
+              const latest = turn === lastTurn;
+              const reply = answer?.reply !== answer?.question?.text ? answer?.reply : undefined;
+              const targets = (answer?.proposals ?? []).map((item, index) => ({ item, index })).filter(({ item }) => item.status === 'open' || item.status === 'failed');
+              return (
+                <div className="ai-chat-turn" key={turn.id}>
+                  <div className="ai-chat-user" role="group" aria-label="Ton message">
+                    {turn.question && <p className="ai-chat-bubble is-user">{turn.question}</p>}
+                    {turn.attachments?.length ? <ChatAttachments attachments={turn.attachments} unreadIds={answer?.unreadAttachmentIds} /> : null}
+                  </div>
+                  <div className="ai-chat-answer" ref={latest ? lastAnswerRef : undefined}>
+                    <div className="ai-chat-answer-header"><ChatMark /><span>Assistant</span></div>
+                    {latest && busy && !answer && <div className="ai-chat-working" role="status">
+                      <WorkingIcon /><span>{progress ?? 'L’assistant cherche et prépare sa réponse…'}</span>
+                    </div>}
+                    {(turn.error || turn.stopped) && (
+                      <div className="ai-chat-error">
+                        {turn.error ? <p className="error" role="alert">{turn.error}</p> : <p className="ai-hint">Demande arrêtée.</p>}
+                        {latest && !busy && (
+                          <button className="ghost" type="button" disabled={reading} onClick={() => { focusField(); onRetry(turn); }}>Réessayer la demande</button>
+                        )}
+                      </div>
+                    )}
+                    {answer && <>
+                      {reply && <ChatReply reply={reply} />}
+                      {answer.notice && <p className="notice">{answer.notice}</p>}
+                      {answer.question && <ChatQuestionCard question={answer.question}
+                        onReply={latest && !busy && !reading ? (choice) => {
+                          focusField();
+                          onSend(choice);
+                        } : undefined}
+                        onFreeReply={() => fieldRef.current?.focus()}
+                      />}
+                      <ChatResults answer={answer} navigation={navigation} />
+                      {answer.proposals.length > 0 && <div className="ai-chat-proposal-group">
+                        <h4>Actions proposées</h4>
+                        <ul className="ai-action-list ai-chat-proposals">
+                          {answer.proposals.map((item, index) => (
+                            <ChatProposalRow key={index} item={item} navigation={navigation}
+                              onApply={() => { focusField(); onApply(turn.id, [{ item, index }]); }}
+                              onIgnore={() => { focusField(); onIgnore(turn.id, index); }}
+                            />
+                          ))}
+                        </ul>
+                        {targets.length >= 2 && <button className="task-primary ai-chat-apply-all" type="button" onClick={() => { focusField(); onApply(turn.id, targets); }}>Tout appliquer ({targets.length})</button>}
+                      </div>}
+                      {(reply || Boolean(answer.activity?.length)) && <div className="ai-chat-reply-actions">
+                        {reply && <CopyChatReply reply={reply} />}
+                        {Boolean(answer.activity?.length) && (
+                          <details className="ai-chat-activity">
+                            <summary>Étapes de l’assistant</summary>
+                            <ol>{answer.activity?.map((step, index) => <li key={index}>{step}</li>)}</ol>
+                          </details>
+                        )}
+                      </div>}
+                      {latest && !busy && !reading && Boolean(answer.suggestions?.length) && (
+                        <ul className="ai-chat-suggestions is-followups" aria-label="Suites suggérées">
+                          {answer.suggestions?.map((suggestion) => (
+                            <li key={suggestion}>
+                              <button className="ghost" type="button" onClick={() => { focusField(); onSend(suggestion); }}>{suggestion}<ChatIcon name="next" /></button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
+        {lastTurn && showJump && <button className="ghost ai-chat-jump" type="button" aria-label="Aller au dernier message" title="Aller au dernier message" onClick={jumpToEnd}>
+          <ChatIcon name="down" />
+        </button>}
       </div>
-      {busy && <div className="ai-chat-working" role="status"><WorkingIcon /><span>{progress ?? 'L’assistant cherche et prépare sa réponse…'}</span></div>}
       <footer className="ai-chat-footer">
         <form className="ai-chat-composer" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <textarea
             ref={fieldRef}
             aria-label="Message pour l’assistant"
-            placeholder={turns.at(-1)?.answer?.question ? 'Ta réponse…' : 'Ta demande…'}
+            placeholder={lastTurn?.answer?.question ? 'Écris ta réponse…' : 'Écris un message…'}
+            rows={1}
             maxLength={MAX_CHAT_MESSAGE}
             enterKeyHint="send"
             value={draft}
@@ -687,24 +858,41 @@ function ChatPane({
                 event.target.value = '';
               }}
             />
-            <button className="ghost" type="button" aria-label="Joindre des fichiers" disabled={reading}
-              title="Joindre des fichiers Word, Excel, PDF, images, texte ou code" onClick={() => filesRef.current?.click()}>Fichiers</button>
-            <button className="ghost" type="button" aria-label="Joindre un lien" aria-expanded={showLink}
-              aria-controls={showLink ? linkFieldId : undefined} onClick={() => setShowLink(!showLink)}>Lien</button>
-            <button className="task-primary" type="submit" disabled={!canSend}>Envoyer</button>
-            {busy && <button className="ghost" type="button" aria-label="Arrêter la demande IA" onClick={() => { onStop(); focusField(); }}>Arrêter</button>}
+            <div className="ai-chat-composer-tools">
+              <button className="ghost" type="button" aria-label="Joindre des fichiers" disabled={reading}
+                title="Joindre des fichiers Word, Excel, PDF, images, texte ou code" onClick={() => filesRef.current?.click()}>
+                <ChatIcon name="attach" /><span>Fichiers</span>
+              </button>
+              <button className="ghost" type="button" aria-label="Joindre un lien" aria-expanded={showLink}
+                aria-controls={showLink ? linkFieldId : undefined} onClick={() => setShowLink(!showLink)}>
+                <ChatIcon name="link" /><span>Lien</span>
+              </button>
+            </div>
+            <div className="ai-chat-composer-submit">
+              {busy
+                ? <button className="ghost ai-chat-stop" type="button" aria-label="Arrêter la demande IA" onClick={() => { onStop(); focusField(); }}>
+                  <ChatIcon name="stop" /><span>Arrêter</span>
+                </button>
+                : <button className="task-primary ai-chat-send" type="submit" aria-label="Envoyer" title="Envoyer" disabled={!canSend}>
+                  <span>Envoyer</span><ChatIcon name="send" />
+                </button>}
+            </div>
           </div>
         </form>
-        <details className="overview-ai-scope ai-chat-data">
-          <summary>Données envoyées au service IA</summary>
-          <p>Le service IA reçoit ta demande, les derniers échanges, ton profil, les repères du projet affiché, le nom des projets et catégories, les tâches pertinentes, le titre de la note ouverte et le début des notes utiles. Il peut lire le texte de notes et procédures locales dans une limite de taille. Pour un document Google, il reçoit le titre et la date seuls. Une recherche dans le dossier partagé lui transmet les chemins trouvés.</p>
-          <p>Les pièces jointes sont utilisées à l’envoi et peuvent resservir dans cette conversation. WorkLogs extrait le texte des fichiers Word, Excel et texte. Avec le service gratuit, le Worker WorkLogs hébergé chez Cloudflare convertit les PDF en texte. Le modèle reçoit seulement l’extrait du PDF. Les images peuvent être envoyées telles quelles. Pour une pièce marquée « Non lu », le modèle ne reçoit que son nom et son type. Les liens GitHub peuvent être lus avec la connexion GitHub locale. Seul l’extrait lu est transmis au service IA.</p>
-          <label className="ai-chat-content-setting">
-            <input type="checkbox" checked={allowSharedContent} onChange={(event) => onAllowShared(event.target.checked)} />
-            Autoriser l’envoi d’extraits des fichiers partagés dans cette conversation
-          </label>
-          <p>Ce réglage s’applique à l’envoi des prochains messages. L’historique et les brouillons sont enregistrés sur cet appareil.</p>
-        </details>
+        <div className="ai-chat-composer-meta">
+          <details className="overview-ai-scope ai-chat-data">
+            <summary>Données envoyées au service IA</summary>
+            <p>Pour renouveler les suggestions d’accueil, le service IA reçoit les suggestions précédentes et sait seulement si un projet est sélectionné et si une note est ouverte.</p>
+            <p>Le service IA reçoit ta demande, les derniers échanges, ton profil, les repères du projet affiché, le nom des projets et catégories, les tâches pertinentes, le titre de la note ouverte et le début des notes utiles. Il peut lire le texte de notes et procédures locales dans une limite de taille. Pour un document Google, il reçoit le titre et la date seuls. Une recherche dans le dossier partagé lui transmet les chemins trouvés.</p>
+            <p>Les pièces jointes sont utilisées à l’envoi et peuvent resservir dans cette conversation. WorkLogs extrait le texte des fichiers Word, Excel et texte. Avec le service gratuit, le Worker WorkLogs hébergé chez Cloudflare convertit les PDF en texte. Le modèle reçoit seulement l’extrait du PDF. Les images peuvent être envoyées telles quelles. Pour une pièce marquée « Non lu », le modèle ne reçoit que son nom et son type. Les liens GitHub peuvent être lus avec la connexion GitHub locale. Seul l’extrait lu est transmis au service IA.</p>
+            <label className="ai-chat-content-setting">
+              <input type="checkbox" checked={allowSharedContent} onChange={(event) => onAllowShared(event.target.checked)} />
+              Autoriser l’envoi d’extraits des fichiers partagés dans cette conversation
+            </label>
+            <p>Ce réglage s’applique à l’envoi des prochains messages. L’historique et les brouillons sont enregistrés sur cet appareil.</p>
+          </details>
+          <span className="ai-chat-shortcut"><kbd>Maj</kbd> + <kbd>Entrée</kbd> pour un saut de ligne</span>
+        </div>
       </footer>
     </section>
   );
@@ -751,33 +939,36 @@ function ChatQuestionCard({ question, onReply, onFreeReply }: { question: ChatQu
 function ChatResults({ answer, navigation }: { answer: NonNullable<ChatTurn['answer']>; navigation: ChatNavigation }) {
   if (!answer.tasks.length && !answer.documents.length && !answer.sharedDocuments?.length) return null;
   return (
-    <ul className="ai-chat-found">
-      {answer.tasks.map((task) => (
-        <li key={task.id}>
-          <button className="ghost" type="button" aria-label={`Ouvrir la tâche ${task.title}`} onClick={() => navigation.onTask(task)}>
-            <span>{task.title}</span><small>{COLUMNS.find(({ id }) => id === task.status)?.label}</small>
-          </button>
-        </li>
-      ))}
-      {answer.documents.map((document) => {
-        const kind = document.google_document_id || document.google_tab_id ? 'Document Google' : document.kind === 'procedure' ? 'Procédure' : 'Note';
-        const status = document.status === 'done' ? 'Terminée' : document.status === 'doing' ? 'En cours' : undefined;
-        return (
-          <li key={document.id}>
-            <button className="ghost" type="button" aria-label={`Ouvrir le document ${document.title}`} onClick={() => navigation.onDocument(document.id)}>
-              <span>{document.title}</span><small>{status ? `${kind} · ${status}` : kind}</small>
+    <div className="ai-chat-results">
+      <h4>Résultats à ouvrir</h4>
+      <ul className="ai-chat-found">
+        {answer.tasks.map((task) => (
+          <li key={task.id}>
+            <button className="ghost" type="button" aria-label={`Ouvrir la tâche ${task.title}`} onClick={() => navigation.onTask(task)}>
+              <span>{task.title}</span><small>{COLUMNS.find(({ id }) => id === task.status)?.label}</small>
             </button>
           </li>
-        );
-      })}
-      {answer.sharedDocuments?.map(({ path, title }) => (
-        <li key={path}>
-          <button className="ghost" type="button" aria-label={`Ouvrir le fichier partagé ${path}`} onClick={() => navigation.onSharedDocument(path)}>
-            <span>{title}</span><small>Partage</small>
-          </button>
-        </li>
-      ))}
-    </ul>
+        ))}
+        {answer.documents.map((document) => {
+          const kind = document.google_document_id || document.google_tab_id ? 'Document Google' : document.kind === 'procedure' ? 'Procédure' : 'Note';
+          const status = document.status === 'done' ? 'Terminée' : document.status === 'doing' ? 'En cours' : undefined;
+          return (
+            <li key={document.id}>
+              <button className="ghost" type="button" aria-label={`Ouvrir le document ${document.title}`} onClick={() => navigation.onDocument(document.id)}>
+                <span>{document.title}</span><small>{status ? `${kind} · ${status}` : kind}</small>
+              </button>
+            </li>
+          );
+        })}
+        {answer.sharedDocuments?.map(({ path, title }) => (
+          <li key={path}>
+            <button className="ghost" type="button" aria-label={`Ouvrir le fichier partagé ${path}`} onClick={() => navigation.onSharedDocument(path)}>
+              <span>{title}</span><small>Partage</small>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
