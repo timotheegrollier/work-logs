@@ -1,6 +1,6 @@
 import { extensionOf, fileFamily, type FileFamily } from '../file-preview';
 
-const LABELS: Partial<Record<FileFamily, string>> = { word: 'W', excel: 'X', powerpoint: 'P', pdf: 'PDF', image: 'IMG', archive: 'ZIP' };
+const LABELS: Partial<Record<FileFamily, string>> = { word: 'W', excel: 'X', powerpoint: 'P', pdf: 'PDF', image: 'IMG', archive: 'ZIP', '3d': '3D' };
 // Un tableau CSV n'est pas un classeur Excel ; « markdown » ne tient pas sur la page.
 const EXT_LABELS: Record<string, string> = { csv: 'CSV', tsv: 'TSV', markdown: 'MD' };
 

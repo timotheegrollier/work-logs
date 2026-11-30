@@ -1,5 +1,27 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Aperçu des pièces jointes sans clic + visionneuse 3D (3MF/STL/OBJ) — 2026-11-30
+
+- **Aperçu intégré automatique** (`web/src/components/InlineAttachmentPreview.tsx`) sous chaque pièce
+  jointe d’une note (section *Fichiers joints* de `EntryEditor`) : image, PDF, extrait de texte,
+  modèle 3D — **sans clic**. Le bouton « 👁 Aperçu » / la fenêtre `FileViewer` reste pour le détail ;
+  les tableurs gardent leur ouverture dans l’écriture.
+- **Impression 3D** : nouveau type d’aperçu `3d` (`file-preview.ts`, extensions `.3mf`, `.stl`, `.obj`
+  + MIME `model/*`, `application/vnd.ms-pki.stl`). `ThreeDView.tsx` rend un canvas WebGL maison
+  (`web/src/three-d/renderer.ts`, **aucune nouvelle dépendance**) : glisser pour orbiter, molette
+  pour zoomer, « Recentrer », nombre de triangles. Si WebGL est indisponible, message clair.
+  - Parsing sans dépendance (`web/src/three-d/`) : **3MF** (conteneur ZIP — lecteur ZIP `zip.ts`
+    stocké + Deflate via `DecompressionStream` — + XML `3D/3dmodel.model`, `<component>`/`<item>`
+    avec transformation 3×4 `p' = p × M`, `mat4.ts`), **STL** (binaire + ASCII), **OBJ**
+    (éventail, indices relatifs). `loadMesh` recentre + met à l’échelle (`fitMesh`), normales
+    plates recalculées, deux faces visibles. Octets lus par `readAttachmentBlob` (Drive rapatrié).
+- **Styles** uniquement dans `styles.css` (`.entry-file-inline`, `.threed-*`, `.entry-file` en
+  `flex-wrap`). `FileIcon` : famille `3d`.
+- **Tests** : `web/src/three-d/*.test.ts` (maillage, mat4, ZIP, STL/OBJ/3MF), `file-preview`,
+  `ThreeDView`, `InlineAttachmentPreview`, `App.test.tsx` (3MF joint → 3D sans clic),
+  `e2e/threed.spec.ts` (WebGL réel en Chromium, `canvas.toDataURL()` non vide). Aucun endpoint API
+  ni schéma touché. `./scripts/check.sh` vert.
+
 ## Refonte de l’assistant IA et suggestions d’accueil — 2026-11-30, v0.97.0
 
 - Le fil affiche les réponses en Markdown assaini et permet de les copier. Les résultats et les

@@ -17,6 +17,7 @@ import { AiRefinement } from './AiRefinement';
 
 import { CategoryPicker } from './CategoryPicker';
 import { FileIcon } from './FileIcon';
+import { InlineAttachmentPreview } from './InlineAttachmentPreview';
 import { FollowUpPanel } from './FollowUpPanel';
 import { AttachFromLinkedFolder, CopyAttachmentToLinkedFolder } from './ProcedureSharedFiles';
 
@@ -1355,6 +1356,7 @@ export function EntryEditor({
                   ✕
                 </button>
               </div>
+              <InlineAttachmentPreview file={file} />
             </li>;
           })}
         </ul>}

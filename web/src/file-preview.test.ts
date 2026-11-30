@@ -63,6 +63,16 @@ describe('classement des pièces jointes pour l’aperçu', () => {
     expect(previewKind({ filename: 'budget.csv' })).toBe('text');
   });
 
+  test('les fichiers d’impression 3D sont classés « 3d »', () => {
+    expect(previewKind({ filename: 'piece.3mf' })).toBe('3d');
+    expect(previewKind({ filename: 'Pièce.3MF' })).toBe('3d');
+    expect(previewKind({ filename: 'modele.stl' })).toBe('3d');
+    expect(previewKind({ filename: 'modele.obj' })).toBe('3d');
+    expect(previewKind({ filename: 'modele', mime: 'model/3mf' })).toBe('3d');
+    expect(previewKind({ filename: 'modele.gcode' })).toBe('other');
+    expect(fileFamily('piece.3mf')).toBe('3d');
+  });
+
   test('le reste est classé « autre » et renvoyé au téléchargement', () => {
     expect(previewKind({ filename: 'archive.zip' })).toBe('other');
     expect(previewKind({ filename: 'sans-extension' })).toBe('other');

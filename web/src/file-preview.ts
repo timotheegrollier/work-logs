@@ -4,7 +4,10 @@
  * classement se fait sur l'extension **et** le type MIME, car un fichier
  * déposé par glisser-déposer peut arriver sans type.
  */
-export type PreviewKind = 'image' | 'pdf' | 'text' | 'docx' | 'sheet' | 'other';
+export type PreviewKind = 'image' | 'pdf' | 'text' | 'docx' | 'sheet' | '3d' | 'other';
+
+/** Fichiers d'impression 3D / modélisation rendus dans une vue 3D (`ThreeDView`). */
+export const THREE_D_EXTENSIONS = ['3mf', 'stl', 'obj'];
 
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico'];
 const TEXT_EXT = [
@@ -20,9 +23,12 @@ export const extensionOf = (filename: string): string => {
   return match ? match[1] : '';
 };
 
+export const is3dFile = (filename: string): boolean => THREE_D_EXTENSIONS.includes(extensionOf(filename));
+
 export function previewKind(file: { filename: string; mime?: string }): PreviewKind {
   const ext = extensionOf(file.filename);
   const mime = (file.mime || '').toLowerCase();
+  if (THREE_D_EXTENSIONS.includes(ext) || /^model\/(3mf|stl|obj)$|^application\/vnd\.ms-pki\.stl$/.test(mime)) return '3d';
   if (SHEET_EXT.includes(ext) || /spreadsheet|ms-excel|opendocument\.spreadsheet/.test(mime)) return 'sheet';
   if (ext === 'pdf' || mime === 'application/pdf') return 'pdf';
   // Word moderne seulement : l'ancien .doc est un format binaire, sans aperçu.
@@ -33,7 +39,7 @@ export function previewKind(file: { filename: string; mime?: string }): PreviewK
 }
 
 /** Famille d'un fichier pour son pictogramme (`FileIcon`), d'après sa seule extension. */
-export type FileFamily = 'word' | 'excel' | 'powerpoint' | 'pdf' | 'image' | 'text' | 'archive' | 'other';
+export type FileFamily = 'word' | 'excel' | 'powerpoint' | 'pdf' | 'image' | 'text' | 'archive' | '3d' | 'other';
 
 // Le texte d'abord : les familles suivantes priment (un CSV est un tableau, pas une note).
 const FAMILY_EXT: [FileFamily, string[]][] = [
@@ -44,6 +50,7 @@ const FAMILY_EXT: [FileFamily, string[]][] = [
   ['pdf', ['pdf']],
   ['image', [...IMAGE_EXT, 'svg', 'heic', 'tif', 'tiff']],
   ['archive', ['zip', '7z', 'rar', 'gz', 'tgz', 'tar']],
+  ['3d', [...THREE_D_EXTENSIONS]],
 ];
 const FAMILIES = new Map(FAMILY_EXT.flatMap(([family, exts]) => exts.map((ext) => [ext, family] as const)));
 

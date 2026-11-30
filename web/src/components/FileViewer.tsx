@@ -4,6 +4,7 @@ import { downloadAttachment, driveViewUrl, openAttachmentWith, readAttachmentBlo
 import { extensionOf, previewKind, previewNotice } from '../file-preview';
 import type { FileEditorHandle } from '../file-formats';
 import { DocxView } from './DocxView';
+import { ThreeDView } from './ThreeDView';
 import { FileIcon } from './FileIcon';
 import { XlsxFileEditor } from './XlsxFileEditor';
 import { ODSFileEditor } from './ODSFileEditor';
@@ -213,6 +214,7 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
         {kind === 'image' && <img src={url} alt={file.filename} />}
         {kind === 'pdf' && <iframe className="viewer-frame" src={url} title={file.filename} />}
         {kind === 'docx' && <DocxView url={url} filename={file.filename} />}
+        {kind === '3d' && <ThreeDView file={file} />}
         {spreadsheet && (bytes
           ? delimited
             ? <CsvFileEditor key={editorVersion} name={file.filename} bytes={bytes} initialDraft={null}

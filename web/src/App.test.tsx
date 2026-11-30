@@ -6,6 +6,7 @@ import { seedData } from './test/server';
 import { api as clientApi } from './lib';
 import { DEFAULT_AI_MODEL } from './ai-suggest';
 import { useAppHarness, api, reopenApi, journal, board, filters, row, seedGoogleLink, aiBodies, mockAiSuggest, openDisplaySettings } from './test/app-harness';
+import { makeZip } from './test/zip-writer';
 
 useAppHarness();
 
@@ -867,6 +868,19 @@ describe('panneau Procédures', () => {
     expect(within(dialog).getByRole('link', { name: 'Télécharger' })).toHaveAttribute('href', `/api/files/${uploaded.body.stored}`);
     await user.click(within(dialog).getByRole('button', { name: 'Fermer' }));
     expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue('Note ouverte');
+  });
+
+  test('une pièce d’impression 3D (3MF) s’affiche en 3D sans clic', async () => {
+    seedData(api.db, { entries: [{ id: 'en_note', title: 'Note ouverte' }] });
+    const model = `<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/><vertex x="0" y="0" z="10"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/><triangle v1="0" v2="1" v3="3"/></triangles></mesh></object></resources><build><item objectid="1"/></build></model>`;
+    const zip = makeZip([{ name: '3D/3dmodel.model', data: new TextEncoder().encode(model) }]);
+    await api.upload('piece.3mf', Buffer.from(zip), { entry_id: 'en_note' });
+    render(<App />);
+    expect(await screen.findByLabelText('Titre de l’entrée')).toHaveValue('Note ouverte');
+    expect(await screen.findByText('piece.3mf')).toBeInTheDocument();
+    // Aperçu 3D automatique, sans clic
+    expect(await screen.findByRole('img', { name: /Modèle 3D piece\.3mf/ })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/2 triangles/)).toBeInTheDocument());
   });
 
   test('annule ou supprime une procédure non ouverte et ses fichiers depuis la sidebar', async () => {
