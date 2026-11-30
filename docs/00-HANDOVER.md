@@ -1,5 +1,29 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Assistant IA : suggestions locales, fil animé, Groq réparé — 2026-11-30 (après v0.97.0)
+
+- **Suggestions d’accueil tirées sur l’appareil (§103).** Le renouvellement par l’IA de la v0.97.0
+  retombait en silence sur les quatre mêmes exemples (quota de fond, délai de 8 s, cooldown) et
+  laissait « Actualisation des suggestions… » sans animation. `chatStarters` (`web/src/ai-chat.ts`)
+  tire désormais quatre demandes à chaque fil vide : jusqu’à deux sur la note ouverte, le projet
+  affiché ou une vraie tâche ouverte (en retard, en cours, prioritaire), puis des génériques ; le
+  tirage précédent n’est repris qu’en dernier recours. « Autres idées » en tire d’autres. Aucun
+  appel au modèle : une requête et ~250 jetons de quota de fond économisés par fil.
+- **Fil animé.** Cartes et suites entrent l’une après l’autre ; la dernière réponse apparaît bloc
+  par bloc ; trois points et un reflet sur l’étape en cours pendant la réflexion ; champ qui
+  grandit avec le message ; bouton d’envoi rond. « Régénérer » rejoue la dernière demande, sauf si
+  une de ses actions a été appliquée. `prefers-reduced-motion` coupe tout.
+- **Groq réparé (Worker).** `llama-3.3-70b-versatile`, retiré par Groq le 2026-08-16, répondait 404 :
+  `openai/gpt-oss-20b` le remplace (son propre lot de 1 000 requêtes et 200 000 jetons par jour).
+  GPT-OSS refusait l’effort « minimal » (400) : les suggestions de titre, la recherche de
+  documentation partaient donc chez Gemini ; le Worker l’envoie en « low » à Groq. Déployé au
+  prochain push sur master qui touche `oauth-proxy/`.
+- **NVIDIA essayé puis retiré le jour même (§103)** : son compte exige un numéro de téléphone.
+  La chaîne reste Groq (GPT-OSS 120B puis 20B), Gemini, Gemma 4. Prochain essai : un fournisseur
+  gratuit sans carte ni téléphone.
+- `WORKLOGS_E2E_PORT=8432 ./scripts/check.sh` : CHECK OK, 2 309 tests dont un échec attendu (8412 était
+  pris par une autre copie de travail).
+
 ## Aperçu des pièces jointes sans clic + visionneuse 3D (3MF/STL/OBJ) — 2026-11-30
 
 - **Aperçu intégré automatique** (`web/src/components/InlineAttachmentPreview.tsx`) sous chaque pièce
@@ -23,6 +47,8 @@
   ni schéma touché. `./scripts/check.sh` vert.
 
 ## Refonte de l’assistant IA et suggestions d’accueil — 2026-11-30, v0.97.0
+
+> Remplacé le jour même : les suggestions ne passent plus par l’IA (voir ci-dessus, §103).
 
 - Le fil affiche les réponses en Markdown assaini et permet de les copier. Les résultats et les
   actions à confirmer ont leurs propres cartes. Le défilement conserve la position de lecture.

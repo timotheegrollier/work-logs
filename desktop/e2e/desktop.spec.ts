@@ -237,9 +237,7 @@ test('assistant IA : le titre et l’historique survivent au redémarrage', asyn
   await page.route('**/chat/completions', async (route) => {
     const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
-    const starters = route.request().postDataJSON().messages[0].content.includes('Suggestions d’accueil WorkLogs');
-    const answer = starters ? { suggestions: [] } : { reply, conversation_title: title };
-    return route.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify(answer) } }] } });
+    return route.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify({ reply, conversation_title: title }) } }] } });
   });
   const openAssistant = () => page.getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
   const chat = () => page.getByRole('dialog', { name: 'Assistant IA', exact: true });

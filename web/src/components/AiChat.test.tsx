@@ -1,7 +1,7 @@
 import { useRef, type ComponentProps } from 'react';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { applyChatProposal, askAssistant, generateChatStarters, type ChatAnswer, type ChatProposal } from '../ai-chat';
+import { applyChatProposal, askAssistant, type ChatAnswer, type ChatProposal } from '../ai-chat';
 import { AiCancelled } from '../ai-suggest';
 import type { EntrySummary, Task } from '../lib';
 import { AiChat } from './AiChat';
@@ -9,14 +9,10 @@ import { AiChat } from './AiChat';
 vi.mock('../ai-chat', async (importOriginal) => ({
   ...await importOriginal<typeof import('../ai-chat')>(),
   askAssistant: vi.fn(),
-  generateChatStarters: vi.fn(),
   applyChatProposal: vi.fn(),
 }));
 const ask = vi.mocked(askAssistant);
-const generateStarters = vi.mocked(generateChatStarters);
 const applyProposal = vi.mocked(applyChatProposal);
-
-beforeEach(() => { generateStarters.mockResolvedValue([]); });
 
 afterEach(() => {
   vi.resetAllMocks();
@@ -240,37 +236,58 @@ describe('assistant : conversation', () => {
     expect(chat().getByRole('button', { name: 'Envoyer' })).toBeDisabled();
   });
 
+  const starterTexts = () => within(chat().getByRole('list', { name: 'Demandes suggérées' })).getAllByRole('button').map(({ textContent }) => textContent);
+
   test('une demande suggérée part au clic, sans passer par le champ', async () => {
     render(<Host />);
     ask.mockResolvedValueOnce(answer({ reply: 'Deux tâches sont en retard.' }));
-    const suggestions = chat().getByRole('list', { name: 'Demandes suggérées' });
-    fireEvent.click(within(suggestions).getByRole('button', { name: 'Quelles tâches sont en retard ?' }));
+    const [prompt] = starterTexts();
+    fireEvent.click(within(chat().getByRole('list', { name: 'Demandes suggérées' })).getByRole('button', { name: prompt! }));
     expect(await chat().findByText('Deux tâches sont en retard.')).toBeVisible();
     expect(ask).toHaveBeenCalledTimes(1);
-    expect(ask.mock.calls[0][1].text).toBe('Quelles tâches sont en retard ?');
+    expect(ask.mock.calls[0][1].text).toBe(prompt);
     expect(field()).toHaveValue('');
     expect(chat().queryByRole('list', { name: 'Demandes suggérées' })).not.toBeInTheDocument();
   });
 
-  test('ouvrir un fil vide prépare les suggestions, écrire un message annule la préparation', async () => {
-    const view = render(<Host open={false} />);
-    expect(generateStarters).not.toHaveBeenCalled();
-    let resolve!: (prompts: string[]) => void;
-    generateStarters.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
-    view.rerender(<Host />);
-    const [settings, scope] = generateStarters.mock.calls[0];
-    expect(scope).toEqual({ hasProject: true, hasOpenEntry: true, previous: [] });
-    expect(scope).not.toHaveProperty('openTitle');
-    expect(chat().getByRole('status')).toHaveTextContent('Actualisation des suggestions');
-    expect(chat().getByRole('button', { name: 'Quelles tâches sont en retard ?' })).toBeEnabled();
+  test('les suggestions viennent de la note ouverte et des tâches du projet, et changent à la demande comme à chaque nouveau fil', () => {
+    const tasks = [
+      { ...task, id: 'tk_2', title: 'Réparer la pompe', status: 'doing', project_id: 'pj_1' },
+      { ...task, id: 'tk_3', title: 'Tâche d’un autre projet', status: 'doing', project_id: 'pj_2' },
+    ] as Task[];
+    render(<Host tasks={tasks} projectName="Atelier" />);
+    const first = starterTexts();
+    expect(first).toHaveLength(4);
+    expect(first.slice(0, 2).every((text) => /Note ouverte|Atelier|Réparer la pompe/.test(text!))).toBe(true);
+    expect(first.join(' ')).not.toContain('autre projet');
+    fireEvent.click(chat().getByRole('button', { name: 'Proposer d’autres demandes' }));
+    const second = starterTexts();
+    expect(second).toHaveLength(4);
+    expect(second.filter((text) => first.includes(text))).toEqual([]);
+    newConversation();
+    expect(starterTexts().filter((text) => second.includes(text))).toEqual([]);
+    // Le tirage est local : aucune demande ne part au modèle.
     expect(ask).not.toHaveBeenCalled();
-    await answered(answer(), 'Mon message');
-    expect(settings.signal?.aborted).toBe(true);
-    await act(async () => resolve(['Une idée tardive']));
-    expect(chat().queryByText('Une idée tardive')).not.toBeInTheDocument();
-    view.rerender(<Host open={false} />);
-    view.rerender(<Host />);
-    expect(generateStarters).toHaveBeenCalledOnce();
+  });
+
+  test('« Régénérer » rejoue la dernière demande sans lui donner sa première réponse en historique', async () => {
+    render(<Host />);
+    await answered(answer({ reply: 'Première version.' }), 'Fais le point');
+    ask.mockResolvedValueOnce(answer({ reply: 'Seconde version.' }));
+    fireEvent.click(chat().getByRole('button', { name: 'Régénérer la réponse' }));
+    expect(await chat().findByText('Seconde version.')).toBeVisible();
+    expect(chat().queryByText('Première version.')).not.toBeInTheDocument();
+    expect(log().getAllByRole('group', { name: 'Ton message' })).toHaveLength(1);
+    expect(ask.mock.calls[1][1]).toMatchObject({ text: 'Fais le point', history: [] });
+  });
+
+  test('une réponse dont une action est appliquée ne se régénère pas', async () => {
+    render(<Host />);
+    applyProposal.mockResolvedValueOnce({ taskId: 'tk_9' });
+    await answered(answer({ proposals: [createTask('Relancer le fournisseur')] }), 'Crée la tâche');
+    expect(chat().getByRole('button', { name: 'Régénérer la réponse' })).toBeInTheDocument();
+    fireEvent.click(chat().getByRole('button', { name: 'Appliquer : Créer la tâche « Relancer le fournisseur »' }));
+    await waitFor(() => expect(chat().queryByRole('button', { name: 'Régénérer la réponse' })).not.toBeInTheDocument());
   });
 
   test('les suites proposées après une réponse partent d’un clic, sous la dernière réponse seulement', async () => {

@@ -4196,3 +4196,47 @@ trois zones, document Google), `App.tasks.test.tsx` (compteurs, vue d'ensemble, 
 `App.writing.test.tsx` (suivre puis retirer le suivi), `App.ai.test.tsx` (« Fusionner dans »),
 `App.local.test.tsx` (même règle hors ligne) ; specs e2e adaptées ; `desktop/e2e/desktop.spec.ts`
 (vue Google native quand le Journal se replie).
+
+## 103. Suggestions d’accueil tirées sur l’appareil, GPT-OSS 20B à la place de Llama — 2026-11-30
+
+La v0.97.0 demandait à l’IA quatre suggestions à chaque fil vide. Timo : « ça n’actualise jamais,
+les questions sont toujours les mêmes », et le texte « Actualisation des suggestions… » sans
+animation est laid. Le réseau répondait (1 s, Gemini Flash-Lite), mais chaque échec (tiers de fond
+épuisé par le suivi, délai de 8 s, cooldown du Worker) retombait en silence sur les quatre exemples
+codés en dur. Et le modèle ne recevait que deux booléens : il ne pouvait rien dire qu’une liste
+locale ne dise, et inventait parfois des sujets (« la réunion de cadrage »).
+
+- **Choix.** `chatStarters` tire les demandes sur l’appareil : jusqu’à deux sur la note ouverte,
+  le projet affiché ou une tâche ouverte réelle (en retard, en cours, prioritaire), complétées par
+  douze génériques ; le tirage précédent passe en dernier. Bouton « Autres idées ». Zéro requête,
+  zéro jeton, rien envoyé ; le quota de fond reste au suivi automatique.
+- **Écarté.** Garder l’IA avec un lot mis en cache (encore une requête, toujours sans données
+  utiles) ; envoyer les titres des tâches au modèle (plus de jetons, plus de données sorties).
+- **Worker.** Groq a retiré `llama-3.3-70b-versatile` le 2026-08-16 (404 en continu) : remplacé par
+  `openai/gpt-oss-20b`, quota distinct de GPT-OSS 120B. GPT-OSS refuse `reasoning_effort: minimal`
+  (400 constaté le 2026-11-30) : le Worker le traduit en `low` pour Groq, Gemini le garde.
+- **NVIDIA branché, avec l’accord de Timo (« oui branche NVIDIA »).** Cerebras et Mistral direct
+  restent écartés (§100) ; GitHub Models a un statut incertain (retrait annoncé par une source).
+  NVIDIA (`integrate.api.nvidia.com`, compatible OpenAI) donne une clé gratuite sans carte, ~40
+  requêtes/min, sans plafond quotidien publié : il passe après les deux GPT-OSS de Groq et avant
+  Gemini, pour prendre le relais quand Groq a épuisé ses 200 000 jetons du jour. Modèle :
+  `mistralai/mistral-large-4-1t-a52b`, pris dans la liste publique `/v1/models` du 2026-11-30
+  (aucun GPT-OSS chez NVIDIA ce jour-là), natif en français ; sans `reasoning_effort`, comme
+  Mistral ailleurs. Le mode JSON (`json_object`) est documenté pour NIM, pas vérifié sur l’offre
+  hébergée : un refus 400 se lirait « demande refusée par NVIDIA » dans **Modèles et quotas**.
+- **Données.** Les conditions d’essai de NVIDIA réservent les demandes à la fourniture du service,
+  mais leur §3.3 permet de collecter des données pour améliorer ses produits ; la politique de
+  confidentialité le dit, comme pour Gemini. Usage prévu pour l’évaluation : si NVIDIA ferme
+  l’offre, le Worker saute le modèle (404 ou clé refusée) sans rien casser.
+- **À faire par Timo.** Créer le compte sur build.nvidia.com et poser `NVIDIA_API_KEY`
+  (`07-RELEASES.md`). Sans cette clé, rien ne change.
+
+> **Le jour même : NVIDIA retiré.** Le compte NVIDIA exige un numéro de téléphone, et Timo n’en
+> veut pas. Code, politique de confidentialité, réglages, README et guides reviennent à la chaîne
+> Groq (GPT-OSS 120B puis 20B), Gemini, Gemma 4. Pour un prochain essai : chercher un fournisseur
+> gratuit **sans carte ni téléphone** (Groq et Google AI Studio n’en demandent pas).
+
+**Validation.** `ai-chat.test.ts` (tirage local, contexte réel, pas de répétition),
+`AiChat.test.tsx` (clic, « Autres idées », nouveau fil, « Régénérer »), `e2e/ai-chat.spec.ts`
+(aucune requête avant le clic), `oauth-proxy/worker.test.mjs` (GPT-OSS 20B en relais, « minimal »
+→ « low » pour Groq).

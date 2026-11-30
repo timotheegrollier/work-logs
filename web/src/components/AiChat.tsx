@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { createPortal } from 'react-dom';
 import { aiUsageLabel } from '../ai-budget';
 import { AI_USED_EVENT, aiModelName } from '../ai-status';
-import { applyChatProposal, askAssistant, generateChatStarters, MAX_CHAT_MESSAGE, type ChatHistoryItem, type ChatProposal, type ChatQuestion } from '../ai-chat';
+import { applyChatProposal, askAssistant, chatStarters, MAX_CHAT_MESSAGE, type ChatHistoryItem, type ChatProposal, type ChatQuestion, type ChatStarter } from '../ai-chat';
 import { chatAttachmentBytes, createChatLink, MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_BYTES, readChatAttachment, type ChatAttachment } from '../ai-chat-attachments';
 import { AiCancelled, aiDailyDefault, readAiSettings, truncate } from '../ai-suggest';
 import { COLUMNS, type Task } from '../lib';
@@ -40,13 +40,6 @@ const conversationTitle = (session: ChatSession) => session.title
 const conversationActivity = (session: ChatSession) => isRunning(session) ? 'Recherche en cours' : isApplying(session) ? 'Écriture en cours' : '';
 
 const PROPOSAL_WORDS: Record<ChatProposalItem['status'], string> = { open: 'proposée', applying: 'en cours', applied: 'appliquée', ignored: 'ignorée', failed: 'échouée' };
-/** Départs proposés dans une conversation vide : un clic envoie la demande. */
-const QUICK_PROMPTS = [
-  { prompt: 'Quelles tâches sont en retard ?', icon: 'clock' },
-  { prompt: 'Qu’est-ce qui est en cours ?', icon: 'list' },
-  { prompt: 'Résume ma semaine de travail', icon: 'calendar' },
-  { prompt: 'Quelles tâches n’ont pas encore de projet ?', icon: 'folder' },
-] as const;
 const CHAT_ICONS = {
   sparkle: 'M12 2.5 14.6 9.4 21.5 12l-6.9 2.6-2.6 6.9-2.6-6.9L2.5 12l6.9-2.6L12 2.5Z',
   history: 'M3.5 5.5h17v13h-17zM9 5.5v13',
@@ -56,6 +49,8 @@ const CHAT_ICONS = {
   list: 'm3 6 1 1 2-2m-3 7 1 1 2-2m-3 7 1 1 2-2M10 6h10m-10 6h10m-10 6h7',
   calendar: 'M4 5.5h16v15H4zM4 10h16M8 3.5v4m8-4v4M8 15h4',
   folder: 'M3 19V5h6l2 2h10v12z',
+  note: 'M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6m-6 4h6',
+  refresh: 'M20 12a8 8 0 1 1-2.3-5.7M20 4.5v4h-4',
   next: 'M5 12h14m-5-5 5 5-5 5',
   down: 'M12 5v14m-5-5 5 5 5-5',
   attach: 'm9 15 6.5-6.5a2 2 0 0 1 3 3L10 20a4 4 0 0 1-5.7-5.7l8.8-8.8',
@@ -85,9 +80,12 @@ interface ChatNavigation {
 }
 
 /** Monté avec l'application pour laisser les conversations travailler quand le dialogue est fermé. */
-export function AiChat({ open, projectId, categoryId, openTitle, openEntryId, compact, opener, onClose, onChanged, ...navigation }: {
+export function AiChat({ open, projectId, projectName, tasks, categoryId, openTitle, openEntryId, compact, opener, onClose, onChanged, ...navigation }: {
   open: boolean;
   projectId: string;
+  /** Nourrissent les demandes suggérées, tirées sur l’appareil : rien ne part au modèle. */
+  projectName?: string;
+  tasks?: readonly Task[];
   categoryId?: string | null;
   openTitle?: string;
   openEntryId?: string;
@@ -126,36 +124,22 @@ export function AiChat({ open, projectId, categoryId, openTitle, openEntryId, co
   const [showSidebar, setShowSidebar] = useState(false);
   const [width, setWidth] = useState(readChatWidth);
   const active = sessions.find(({ id }) => id === activeId) ?? sessions[0];
-  const [starterResult, setStarterResult] = useState<{ hasProject: boolean; hasOpenEntry: boolean; prompts: string[] }>();
-  const [starterStatus, setStarterStatus] = useState('');
-  const previousStarters = useRef<string[]>([]);
+  const [starters, setStarters] = useState<{ round: number; items: ChatStarter[] }>({ round: 0, items: [] });
+  const shownStarters = useRef<string[]>([]);
   const needsStarters = open && historyLoaded && active.turns.length === 0;
-  const hasProject = Boolean(projectId);
-  const hasOpenEntry = Boolean(openEntryId || openTitle);
-  const generatedStarters = starterResult?.hasProject === hasProject && starterResult.hasOpenEntry === hasOpenEntry
-    ? starterResult.prompts
-    : [];
   const mobileSidebar = compact && showSidebar;
   const inProgress = sessions.filter(conversationActivity).length;
   const latestOnChanged = useRef(onChanged);
   latestOnChanged.current = onChanged;
-  useEffect(() => {
-    if (!needsStarters) return;
-    const controller = new AbortController();
-    setStarterStatus('Actualisation des suggestions…');
-    void generateChatStarters({ ...readAiSettings(), signal: controller.signal }, {
-      hasProject, hasOpenEntry, previous: previousStarters.current,
-    }).then((prompts) => {
-      if (controller.signal.aborted) return;
-      setStarterStatus(prompts.length ? 'Suggestions actualisées' : '');
-      if (!prompts.length) return;
-      previousStarters.current = prompts;
-      setStarterResult({ hasProject, hasOpenEntry, prompts });
-    }, () => {
-      if (!controller.signal.aborted) setStarterStatus('');
-    });
-    return () => controller.abort();
-  }, [needsStarters, active.id, hasProject, hasOpenEntry]);
+  const shuffleStarters = () => {
+    const items = chatStarters({
+      tasks: projectId ? tasks?.filter(({ project_id }) => project_id === projectId) : tasks, projectName, openTitle,
+    }, shownStarters.current);
+    shownStarters.current = items.map(({ prompt }) => prompt);
+    setStarters(({ round }) => ({ round: round + 1, items }));
+  };
+  // Chaque fil vide affiché tire d’autres demandes, sans appel au modèle ni quota consommé.
+  useEffect(() => { if (needsStarters) shuffleStarters(); }, [needsStarters, active.id]);
   useEffect(() => {
     try {
       if (width === CHAT_DEFAULT_WIDTH) localStorage.removeItem(CHAT_WIDTH_KEY);
@@ -319,7 +303,8 @@ export function AiChat({ open, projectId, categoryId, openTitle, openEntryId, co
     const patch = (next: Partial<ChatTurn>) => onTurns(sessionId, (current) => current.map((turn) => (turn.id === id ? { ...turn, ...next } : turn)));
     // Seuls les échanges où le modèle a répondu : ni demande coupée, ni recherche locale.
     // Les actions et ce qui était affiché d'abord : « mets-la en priorité haute », « et la deuxième ? » les désignent.
-    const history = session.turns.flatMap((turn): ChatHistoryItem[] => {
+    // « Régénérer » remplace le dernier échange : sa première réponse ne sert pas d’historique.
+    const history = session.turns.filter((turn) => turn.id !== retry?.id).flatMap((turn): ChatHistoryItem[] => {
       if (!turn.answer?.usedAi || (turn.answer.usedSharedContent && !session.allowSharedContent)) return [];
       const { proposals, tasks, documents, sharedDocuments, reply, usedSharedContent, question, consultedLinks } = turn.answer;
       const actions = proposals.map(({ status, proposal }) => `[${PROPOSAL_WORDS[status]}] ${proposal.label}`);
@@ -457,7 +442,6 @@ export function AiChat({ open, projectId, categoryId, openTitle, openEntryId, co
   if (!open || !historyLoaded) return null;
   const close = () => { setShowSidebar(false); onClose(); };
   const maxWidth = Math.max(CHAT_MIN_WIDTH, Math.min(CHAT_MAX_WIDTH, window.innerWidth));
-  const starterPrompts = [...new Set([...generatedStarters, ...QUICK_PROMPTS.map(({ prompt }) => prompt)])].slice(0, QUICK_PROMPTS.length);
   return createPortal((
     <dialog id={CHAT_PANEL_ID} className="settings-dialog ai-chat-dialog no-print" aria-label="Assistant IA" aria-modal="true"
       style={{ '--ai-chat-width': `${width}px` } as CSSProperties} ref={dialogRef} onCancel={(event) => { event.preventDefault(); close(); }}>
@@ -519,8 +503,8 @@ export function AiChat({ open, projectId, categoryId, openTitle, openEntryId, co
               key={session.id}
               session={session}
               hidden={mobileSidebar || session.id !== active.id}
-              starterPrompts={starterPrompts}
-              starterStatus={starterStatus}
+              starters={starters}
+              onShuffleStarters={shuffleStarters}
               onFocus={() => setActiveId(session.id)}
               onSend={(choice) => void send(session.id, choice)}
               onRetry={(turn) => void send(session.id, undefined, turn)}
@@ -605,13 +589,13 @@ function CopyChatReply({ reply }: { reply: string }) {
 }
 
 function ChatPane({
-  session, hidden, starterPrompts, starterStatus, onFocus, onSend, onRetry, progress, onStop, onDraft, attachmentFeedback, onFiles, onLink, onForget,
+  session, hidden, starters, onShuffleStarters, onFocus, onSend, onRetry, progress, onStop, onDraft, attachmentFeedback, onFiles, onLink, onForget,
   onAllowShared, onApply, onIgnore, onRemove, canRemove, compact, navigation,
 }: {
   session: ChatSession;
   hidden: boolean;
-  starterPrompts: string[];
-  starterStatus: string;
+  starters: { round: number; items: ChatStarter[] };
+  onShuffleStarters: () => void;
   onFocus: () => void;
   onSend: (choice?: string) => void;
   onRetry: (turn: ChatTurn) => void;
@@ -724,18 +708,21 @@ function ChatPane({
                 <ChatMark welcome />
                 <h4 className="ai-chat-empty-title">Par où commencer ?</h4>
                 <p>Retrouve tes tâches, tes notes et tes procédures. Rien n’est écrit sans ton clic.</p>
-                <p className="ai-chat-starter-status" role="status">{starterStatus}</p>
-                <ul className="ai-chat-suggestions" aria-label="Demandes suggérées">
-                  {starterPrompts.map((prompt, index) => (
-                    <li key={index}>
+                {/* La clé rejoue l’entrée animée des cartes à chaque tirage. */}
+                <ul className="ai-chat-suggestions" aria-label="Demandes suggérées" key={starters.round}>
+                  {starters.items.map(({ prompt, icon }, index) => (
+                    <li key={prompt} style={{ '--i': index } as CSSProperties}>
                       <button className="ghost" type="button" disabled={busy || reading} onClick={() => { focusField(); onSend(prompt); }}>
-                        <span className="ai-chat-starter-icon"><ChatIcon name={QUICK_PROMPTS[index].icon} /></span>
+                        <span className="ai-chat-starter-icon"><ChatIcon name={icon} /></span>
                         <span className="ai-chat-starter-title">{prompt}</span>
                         <span className="ai-chat-starter-arrow"><ChatIcon name="next" /></span>
                       </button>
                     </li>
                   ))}
                 </ul>
+                <button className="ghost ai-chat-shuffle" type="button" aria-label="Proposer d’autres demandes" title="Proposer d’autres demandes" onClick={onShuffleStarters}>
+                  <ChatIcon name="refresh" /><span>Autres idées</span>
+                </button>
               </div>
             )}
             {turns.map((turn) => {
@@ -743,8 +730,10 @@ function ChatPane({
               const latest = turn === lastTurn;
               const reply = answer?.reply !== answer?.question?.text ? answer?.reply : undefined;
               const targets = (answer?.proposals ?? []).map((item, index) => ({ item, index })).filter(({ item }) => item.status === 'open' || item.status === 'failed');
+              // Une action appliquée doit rester visible : on ne régénère que ce qui n’a rien écrit.
+              const canRegenerate = latest && !busy && !reading && !answer?.proposals.some(({ status }) => status === 'applied' || status === 'applying');
               return (
-                <div className="ai-chat-turn" key={turn.id}>
+                <div className={'ai-chat-turn' + (latest ? ' is-latest' : '')} key={turn.id}>
                   <div className="ai-chat-user" role="group" aria-label="Ton message">
                     {turn.question && <p className="ai-chat-bubble is-user">{turn.question}</p>}
                     {turn.attachments?.length ? <ChatAttachments attachments={turn.attachments} unreadIds={answer?.unreadAttachmentIds} /> : null}
@@ -752,7 +741,8 @@ function ChatPane({
                   <div className="ai-chat-answer" ref={latest ? lastAnswerRef : undefined}>
                     <div className="ai-chat-answer-header"><ChatMark /><span>Assistant</span></div>
                     {latest && busy && !answer && <div className="ai-chat-working" role="status">
-                      <WorkingIcon /><span>{progress ?? 'L’assistant cherche et prépare sa réponse…'}</span>
+                      <span className="ai-chat-dots" aria-hidden="true"><i /><i /><i /></span>
+                      <span className="ai-chat-working-label" key={progress}>{progress ?? 'L’assistant cherche et prépare sa réponse…'}</span>
                     </div>}
                     {(turn.error || turn.stopped) && (
                       <div className="ai-chat-error">
@@ -785,8 +775,12 @@ function ChatPane({
                         </ul>
                         {targets.length >= 2 && <button className="task-primary ai-chat-apply-all" type="button" onClick={() => { focusField(); onApply(turn.id, targets); }}>Tout appliquer ({targets.length})</button>}
                       </div>}
-                      {(reply || Boolean(answer.activity?.length)) && <div className="ai-chat-reply-actions">
+                      {(reply || canRegenerate || Boolean(answer.activity?.length)) && <div className="ai-chat-reply-actions">
                         {reply && <CopyChatReply reply={reply} />}
+                        {canRegenerate && <button className="ghost" type="button" aria-label="Régénérer la réponse" title="Régénérer la réponse"
+                          onClick={() => { focusField(); onRetry(turn); }}>
+                          <ChatIcon name="refresh" /><span>Régénérer</span>
+                        </button>}
                         {Boolean(answer.activity?.length) && (
                           <details className="ai-chat-activity">
                             <summary>Étapes de l’assistant</summary>
@@ -796,8 +790,8 @@ function ChatPane({
                       </div>}
                       {latest && !busy && !reading && Boolean(answer.suggestions?.length) && (
                         <ul className="ai-chat-suggestions is-followups" aria-label="Suites suggérées">
-                          {answer.suggestions?.map((suggestion) => (
-                            <li key={suggestion}>
+                          {answer.suggestions?.map((suggestion, index) => (
+                            <li key={suggestion} style={{ '--i': index } as CSSProperties}>
                               <button className="ghost" type="button" onClick={() => { focusField(); onSend(suggestion); }}>{suggestion}<ChatIcon name="next" /></button>
                             </li>
                           ))}
@@ -882,7 +876,7 @@ function ChatPane({
         <div className="ai-chat-composer-meta">
           <details className="overview-ai-scope ai-chat-data">
             <summary>Données envoyées au service IA</summary>
-            <p>Pour renouveler les suggestions d’accueil, le service IA reçoit les suggestions précédentes et sait seulement si un projet est sélectionné et si une note est ouverte.</p>
+            <p>Les demandes suggérées sont tirées sur cet appareil : elles n’envoient rien au service IA.</p>
             <p>Le service IA reçoit ta demande, les derniers échanges, ton profil, les repères du projet affiché, le nom des projets et catégories, les tâches pertinentes, le titre de la note ouverte et le début des notes utiles. Il peut lire le texte de notes et procédures locales dans une limite de taille. Pour un document Google, il reçoit le titre et la date seuls. Une recherche dans le dossier partagé lui transmet les chemins trouvés.</p>
             <p>Les pièces jointes sont utilisées à l’envoi et peuvent resservir dans cette conversation. WorkLogs extrait le texte des fichiers Word, Excel et texte. Avec le service gratuit, le Worker WorkLogs hébergé chez Cloudflare convertit les PDF en texte. Le modèle reçoit seulement l’extrait du PDF. Les images peuvent être envoyées telles quelles. Pour une pièce marquée « Non lu », le modèle ne reçoit que son nom et son type. Les liens GitHub peuvent être lus avec la connexion GitHub locale. Seul l’extrait lu est transmis au service IA.</p>
             <label className="ai-chat-content-setting">

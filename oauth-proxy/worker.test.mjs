@@ -607,30 +607,41 @@ test('Groq répond en premier avec sa clé, réflexion transmise à GPT-OSS ; l�
   });
   assert.deepEqual(gemma, []);
   const view = await status(env);
-  assert.deepEqual(view.models.map((m) => m.id), ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'gemini-flash-lite-latest', 'gemini-flash-latest', CHAT_MODEL]);
+  assert.deepEqual(view.models.map((m) => m.id), ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'gemini-flash-lite-latest', 'gemini-flash-latest', CHAT_MODEL]);
   assert.deepEqual(view.missing_providers, []);
   assert.equal(view.models[0].provider, 'groq');
   assert.equal(view.models[0].today.requests, 1);
 });
 
-test('GPT-OSS au quota du jour → Llama, sans réflexion ; limite, délai et code cités par Groq retenus', async () => {
+test('GPT-OSS 120B au quota du jour → GPT-OSS 20B, avec sa réflexion ; limite, délai et code cités par Groq retenus', async () => {
   const { env } = groqEnv();
   const groqDaily = () => Response.json({ error: {
     message: 'Rate limit reached for model `openai/gpt-oss-120b` on tokens per day (TPD): Limit 200000, Used 199500, Requested 1500. Please try again in 7m30.5s.',
     type: 'tokens', code: 'rate_limit_exceeded',
   } }, { status: 429 });
-  const calls = stubGemini(groqDaily, () => geminiAnswer('llama-3.3-70b-versatile'));
+  const calls = stubGemini(groqDaily, () => geminiAnswer('openai/gpt-oss-20b'));
   const before = Date.now();
-  assert.equal((await (await postChat(env, { body: JSON.stringify({ ...CHAT_REQUEST, reasoning_effort: 'medium' }) })).json()).model, 'llama-3.3-70b-versatile');
+  assert.equal((await (await postChat(env, { body: JSON.stringify({ ...CHAT_REQUEST, reasoning_effort: 'medium' }) })).json()).model, 'openai/gpt-oss-20b');
   assert.deepEqual(calls.map((c) => [c.url, c.body.model, c.body.reasoning_effort]), [
-    [GROQ_CHAT, 'openai/gpt-oss-120b', 'medium'], [GROQ_CHAT, 'llama-3.3-70b-versatile', undefined],
+    [GROQ_CHAT, 'openai/gpt-oss-120b', 'medium'], [GROQ_CHAT, 'openai/gpt-oss-20b', 'medium'],
   ]);
-  const [oss, llama] = (await status(env)).models;
+  const [oss, small] = (await status(env)).models;
   assert.equal(oss.blocked_reason, 'quota du jour atteint (tokens rate_limit_exceeded)');
   assert.ok(Math.abs(Date.parse(oss.blocked_until) - before - 451_000) < 2_000);
   assert.deepEqual(oss.limits.tokens_per_day.value, 200000);
-  assert.equal(llama.today.requests, 1);
-  assert.equal(llama.provider, 'groq');
+  assert.equal(small.today.requests, 1);
+  assert.equal(small.provider, 'groq');
+});
+
+test('effort « minimal » : GPT-OSS chez Groq le reçoit en « low », Gemini le garde', async () => {
+  const groq = groqEnv();
+  const toGroq = stubGemini(() => geminiAnswer('openai/gpt-oss-120b'));
+  await postChat(groq.env, { body: JSON.stringify({ ...CHAT_REQUEST, reasoning_effort: 'minimal' }) });
+  assert.deepEqual(toGroq.map((c) => [c.url, c.body.reasoning_effort]), [[GROQ_CHAT, 'low']]);
+  const gemini = geminiEnv();
+  const toGoogle = stubGemini(() => geminiAnswer());
+  await postChat(gemini.env, { body: JSON.stringify({ ...CHAT_REQUEST, reasoning_effort: 'minimal' }) });
+  assert.deepEqual(toGoogle.map((c) => c.body.reasoning_effort), ['minimal']);
 });
 
 test('Groq : demande trop longue (413) sautée sans écarter le modèle ; clé refusée écartée 1 h ; sans clé, rien n’est appelé', async () => {
@@ -639,11 +650,11 @@ test('Groq : demande trop longue (413) sautée sans écarter le modèle ; clé r
   const refused = () => Response.json({ error: { message: 'Invalid API Key', code: 'invalid_api_key' } }, { status: 401 });
   const calls = stubGemini(tooLarge, refused, () => geminiAnswer());
   await postChat(env);
-  assert.deepEqual(calls.map((c) => c.body.model), ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'gemini-flash-lite-latest']);
-  const [oss, llama] = (await status(env)).models;
+  assert.deepEqual(calls.map((c) => c.body.model), ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'gemini-flash-lite-latest']);
+  const [oss, small] = (await status(env)).models;
   assert.equal(oss.blocked_until, null);
   assert.equal(oss.last_error.reason, 'demande trop longue pour Groq (413)');
-  assert.equal(llama.blocked_reason, 'clé Groq refusée');
+  assert.equal(small.blocked_reason, 'clé Groq refusée');
 
   const geminiOnly = geminiEnv();
   const google = stubGemini(() => geminiAnswer());

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { pacificDay, readAiUsage, recordAiUsage, saveDailyLimit } from './ai-budget';
-import { applyChatProposal, askAssistant, generateChatStarters, MAX_CHAT_MESSAGE, type ChatProposal } from './ai-chat';
+import { applyChatProposal, askAssistant, chatStarters, MAX_CHAT_MESSAGE, type ChatProposal } from './ai-chat';
 import { createChatLink, MAX_CHAT_ATTACHMENTS, type ChatAttachment } from './ai-chat-attachments';
 import { saveProjectAiBrief } from './ai-context';
 import { AiCancelled, DEFAULT_AI_ENDPOINT, DEFAULT_AI_MODEL, GEMINI_AI_ENDPOINT, localToday, resetAiFallbackMemory, saveGoogleAiConsent, type AiSettings } from './ai-suggest';
@@ -76,37 +76,42 @@ const ask = (input: Partial<Parameters<typeof askAssistant>[1]> = {}, options: A
 const json = (value: unknown) => JSON.stringify(value);
 
 describe('suggestions d’accueil', () => {
-  test('prépare quatre demandes propres et nouvelles avec le seul contexte générique', async () => {
-    const state = mockState({ tasks: [task('t1', { title: 'Tâche confidentielle' })] });
-    const calls = stubAi(json({ suggestions: [
-      'FAIS LE POINT SUR MES TÂCHES.', null, '<img src=x>', '- Prépare mon bilan', 'R'.repeat(81),
-      ' Résume  la note ouverte. ', 'Résume la note ouverte', 'Organise ma journée',
-      'Prépare une checklist de suivi', 'Aide-moi à retrouver une décision', 'Fais le bilan de ma semaine',
-    ] }));
-    const previous = ['Fais le point sur mes tâches', 'https://example.test'];
-    const result = await generateChatStarters({ ...settings, profile: 'Profil confidentiel' }, { hasProject: true, hasOpenEntry: true, previous });
-    expect(result).toEqual(['Résume la note ouverte.', 'Organise ma journée', 'Prépare une checklist de suivi', 'Aide-moi à retrouver une décision']);
+  const prompts = (items: { prompt: string }[]) => items.map(({ prompt }) => prompt);
+
+  test('tire quatre demandes distinctes sur l’appareil, sans lire l’état ni appeler le modèle', () => {
+    const state = mockState();
+    const calls = stubAi(json({ reply: 'inutile' }));
+    const starters = chatStarters({});
+    expect(starters).toHaveLength(4);
+    expect(new Set(prompts(starters)).size).toBe(4);
+    expect(starters.every(({ icon }) => icon)).toBe(true);
     expect(state).not.toHaveBeenCalled();
-    expect(calls).toHaveLength(1);
-    expect(system(calls[0])).toContain('Suggestions d’accueil WorkLogs');
-    expect(JSON.parse(user(calls[0]))).toEqual({ hasProject: true, hasOpenEntry: true, previous: ['Fais le point sur mes tâches'] });
-    expect(readAiUsage()).toMatchObject({ requests: 1, background: 1 });
-  });
-
-  test('laisse le budget des demandes explicites disponible après le plafond automatique', async () => {
-    mockState();
-    saveDailyLimit(12);
-    for (let index = 0; index < 4; index++) recordAiUsage(100, true);
-    const calls = stubAi(json({ reply: 'Bonjour.' }));
-    await expect(generateChatStarters(settings, { hasProject: false, hasOpenEntry: false, previous: [] })).rejects.toThrow('Actualisation automatique suspendue');
     expect(calls).toHaveLength(0);
-    await expect(ask()).resolves.toMatchObject({ reply: 'Bonjour.' });
-    expect(readAiUsage()).toMatchObject({ requests: 5, background: 4 });
+    expect(readAiUsage()).toMatchObject({ requests: 0 });
   });
 
-  test('rend un lot vide si le fournisseur répond sans propositions', async () => {
-    stubAi('La journée commence.');
-    await expect(generateChatStarters(settings, { hasProject: false, hasOpenEntry: false, previous: [] })).resolves.toEqual([]);
+  test('place en tête deux demandes sur la note ouverte, le projet ou une vraie tâche ouverte', () => {
+    const late = task('t1', { title: 'Renouveler le certificat du portail', due_date: '2020-01-02' });
+    const done = task('t2', { title: 'Tâche close', status: 'done', priority: 'high', due_date: '2020-01-01' });
+    const starters = prompts(chatStarters({ tasks: [late, done], openTitle: 'Réunion de chantier', projectName: 'Atelier' }));
+    const contextual = [
+      'Résume la note « Réunion de chantier »', 'Quelles actions tirer de « Réunion de chantier » ?',
+      'Où en est le projet Atelier ?', 'Comment rattraper « Renouveler le certificat du portail » ?',
+    ];
+    expect(starters.slice(0, 2).every((prompt) => contextual.includes(prompt))).toBe(true);
+    expect(starters.slice(2).some((prompt) => contextual.includes(prompt))).toBe(false);
+    expect(starters.join(' ')).not.toContain('Tâche close');
+    // Un titre long reste lisible sur la carte.
+    const long = prompts(chatStarters({ openTitle: 'T'.repeat(120) }));
+    expect(long.find((prompt) => prompt.startsWith('Résume'))?.length ?? 0).toBeLessThan(80);
+  });
+
+  test('un nouveau tirage écarte les demandes qui viennent d’être montrées', () => {
+    const context = { openTitle: 'Réunion de chantier', tasks: [task('t1', { title: 'Migrer la messagerie', status: 'doing' })] };
+    const first = prompts(chatStarters(context));
+    const second = prompts(chatStarters(context, first));
+    expect(second).toHaveLength(4);
+    expect(second.filter((prompt) => first.includes(prompt))).toEqual([]);
   });
 });
 

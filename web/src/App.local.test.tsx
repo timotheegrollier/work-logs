@@ -348,11 +348,7 @@ describe('dossier partagé dans la PWA', () => {
     const diverted = globalThis.fetch;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       if (!String(input).includes('chat/completions')) return diverted(input, init);
-      const { messages } = JSON.parse(init!.body as string);
-      if (messages[0].content.includes('Suggestions d’accueil WorkLogs')) {
-        return Response.json({ choices: [{ message: { content: '{"suggestions":[]}' } }] });
-      }
-      prompts.push(messages[1].content);
+      prompts.push(JSON.parse(init!.body as string).messages[1].content);
       return Response.json({ choices: [{ message: { content: JSON.stringify({ reply: 'Je propose cette tâche.', actions: [{ kind: 'create_task', title: 'Acheter des graines', priority: 'high' }] }) } }] });
     });
     try {

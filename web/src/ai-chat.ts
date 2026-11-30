@@ -87,8 +87,6 @@ const PDF_PREPARATION_TIMEOUT_MS = 15_000;
 const MAX_SOURCE_READS = 2;
 const MAX_SUGGESTIONS = 3;
 const MAX_SUGGESTION = 80;
-const MAX_CHAT_STARTERS = 4;
-const CHAT_STARTERS_TIMEOUT_MS = 8_000;
 /** Un terme part en query string : démesuré, le serveur refuse la lecture et le message échoue. */
 const MAX_SEARCH_TERM = 100;
 /** Titres coupés dans le prompt seulement : la validation et les libellés gardent le titre entier. */
@@ -130,18 +128,13 @@ Dans « reply », tutoie en français par défaut. Commence par la réponse conc
 Utilise du Markdown sans HTML ni images. Aère les paragraphes. Si un ordre est demandé, annonce la première action et sa raison, puis donne les étapes suivantes dans une liste numérotée. Emploie « ## », les tableaux et le gras quand la lecture y gagne.
 Appuie les faits sur les données lues. Une priorité ou une échéance ne prouve aucun prérequis technique. Si les sources ne l’établissent pas, présente l’ordre comme un conseil. Cite les titres exacts et les liens fournis.
 Pour une proposition, résume le bénéfice dans « reply » et garde les détails dans « actions ». Réserve la clarification à « question » et les relances facultatives à « suggestions ».
-Cite chaque tâche, note, procédure ou document par son titre exact entre « » sans reformuler ni changer le type. Les numéros et codes internes (« tâche1 », « n°2 », « T1 », « D1 », « P1 », « C1 ») sont réservés au protocole JSON.
+Cite chaque tâche, note, procédure ou document une seule fois, par son titre exact entre « », sans reformuler ni changer le type. Les numéros et codes internes (« tâche1 », « n°2 », « T1 », « D1 », « P1 », « C1 ») sont réservés au protocole JSON.
 Exemple de formulation : commence par **« Vérifier les accès »**, dont l’échéance est dépassée.
 Renseigne « show_tasks », « show_documents » ou « show_shared » pour chaque résultat cité à ouvrir. « search » prend 3 mots pour la recherche locale.`;
 const CONVERSATION_TITLE_PROMPT = `Ajoute « conversation_title » au JSON : un titre descriptif de 3 à 8 mots pour le sujet principal de l’échange, en texte brut et dans la langue de la demande.
 Nomme le projet s’il concerne ce sujet. Appuie-toi sur la demande et les échanges précédents.
 Si le sujet est encore indéfini, omets le titre.`;
 const SEARCH_DONE = 'La recherche a déjà été faite, ses résultats sont à la fin des listes. « search » est interdit désormais : réponds avec ce que tu as, et dis-le si cela ne suffit pas.';
-const CHAT_STARTERS_PROMPT = `Suggestions d’accueil WorkLogs
-Écris exactement ${MAX_CHAT_STARTERS} demandes en français, comme l’utilisateur les taperait. Chacune tient en une phrase de ${MAX_SUGGESTION} caractères au plus, utilisable au clic et centrée sur une action concrète.
-Choisis quatre usages différents parmi les échéances, les blocages, la planification, la recherche dans le journal, les bilans, les checklists, les procédures ou le classement. Les demandes dans « previous » sont déjà apparues. Change d’objectif ou de sujet, ne les reformule pas.
-Propose une demande liée au projet affiché ou à la note ouverte uniquement si le repère correspondant vaut true. N’invente aucun nom, titre ni fait. Utilise du texte brut sans lien, liste numérotée ni balise.
-Renvoie uniquement l’objet JSON {"suggestions":["…","…","…","…"]}.`;
 
 interface Scored<T> { item: T; score: number }
 interface ChatContext {
@@ -982,29 +975,55 @@ function readSuggestions(raw: unknown, tasks: readonly Task[] = [], documents: r
   return [...kept.values()];
 }
 
-function readChatStarters(raw: unknown): Map<string, string> {
-  const starters = new Map<string, string>();
-  if (!Array.isArray(raw)) return starters;
-  for (const value of raw.slice(0, MAX_CHAT_STARTERS * 3)) {
-    if (typeof value !== 'string') continue;
-    const text = value.trim().replace(/\s+/g, ' ');
-    if (text.length > MAX_SUGGESTION || !/\p{L}/u.test(text)
-      || !/^[\p{L}\p{M}\p{N} ,.'’!?…–—«»()\-]+$/u.test(text)
-      || /^(?:[-–—]|\d+[.)])\s/u.test(text) || /\bwww\./iu.test(text)) continue;
-    const key = text.normalize('NFD').toLowerCase().replace(/[\p{M}\p{P}\s]/gu, '');
-    if (!starters.has(key)) starters.set(key, text);
-  }
-  return starters;
-}
+export type ChatStarterIcon = 'clock' | 'list' | 'calendar' | 'folder' | 'check' | 'note';
+export interface ChatStarter { prompt: string; icon: ChatStarterIcon }
+const CHAT_STARTERS = 4;
+/** Demandes génériques : le tirage en montre une partie à chaque fil vide. */
+const GENERIC_STARTERS: readonly ChatStarter[] = [
+  { prompt: 'Quelles tâches sont en retard ?', icon: 'clock' },
+  { prompt: 'Qu’est-ce qui arrive à échéance cette semaine ?', icon: 'clock' },
+  { prompt: 'Qu’est-ce qui est en cours ?', icon: 'list' },
+  { prompt: 'Quelles tâches sont prioritaires ?', icon: 'list' },
+  { prompt: 'Qu’est-ce qui bloque en ce moment ?', icon: 'list' },
+  { prompt: 'Résume ma semaine de travail', icon: 'calendar' },
+  { prompt: 'Planifie ma journée', icon: 'calendar' },
+  { prompt: 'Qu’ai-je terminé cette semaine ?', icon: 'calendar' },
+  { prompt: 'Prépare mon point d’équipe', icon: 'calendar' },
+  { prompt: 'Quelles tâches n’ont pas encore de projet ?', icon: 'folder' },
+  { prompt: 'Retrouve mes procédures récentes', icon: 'note' },
+  { prompt: 'Quelles checklists restent à finir ?', icon: 'check' },
+];
 
-export async function generateChatStarters(settings: AiSettings, input: { hasProject: boolean; hasOpenEntry: boolean; previous: string[] }): Promise<string[]> {
-  const previous = readChatStarters(input.previous.slice(-MAX_CHAT_STARTERS));
-  // Seuls des booléens de contexte et les exemples génériques déjà montrés partent au modèle.
-  const context = JSON.stringify({ hasProject: input.hasProject, hasOpenEntry: input.hasOpenEntry, previous: [...previous.values()] });
-  const raw = await postChatCompletions({ ...settings, background: true }, 'les suggestions d’accueil', CHAT_STARTERS_PROMPT,
-    context, 320, CHAT_STARTERS_TIMEOUT_MS, { json: true, effort: 'minimal', only: true });
-  const starters = readChatStarters(replyObject(raw, ['suggestions'])?.suggestions);
-  return [...starters].filter(([key]) => !previous.has(key)).slice(0, MAX_CHAT_STARTERS).map(([, text]) => text);
+/**
+ * Départs d'un fil vide, tirés sur l'appareil : jusqu'à deux demandes sur la note ouverte, le projet
+ * ou une tâche réelle, puis des demandes génériques. Aucun appel au modèle ; le tirage précédent (`previous`)
+ * n'est repris qu'en dernier recours.
+ */
+export function chatStarters(
+  { tasks = [], projectName, openTitle }: { tasks?: readonly Task[]; projectName?: string; openTitle?: string },
+  previous: readonly string[] = [],
+  random = Math.random,
+): ChatStarter[] {
+  const quote = (title: string) => shownTitle(truncate(title.trim(), 48));
+  const pick = <T,>(items: readonly T[]): T | undefined => items[Math.floor(random() * items.length)];
+  const open = tasks.filter(({ status, title }) => status !== 'done' && title.trim());
+  const late = pick(open.filter((task) => isOverdue(task)));
+  const doing = pick(open.filter(({ status }) => status === 'doing'));
+  const urgent = pick(open.filter(({ priority }) => priority === 'high'));
+  const note = openTitle?.trim();
+  const contextual = [
+    note && { prompt: `Résume la note ${quote(note)}`, icon: 'note' },
+    note && { prompt: `Quelles actions tirer de ${quote(note)} ?`, icon: 'check' },
+    projectName?.trim() && { prompt: `Où en est le projet ${truncate(projectName.trim(), 40)} ?`, icon: 'folder' },
+    late && { prompt: `Comment rattraper ${quote(late.title)} ?`, icon: 'clock' },
+    doing && { prompt: `Fais le point sur ${quote(doing.title)}`, icon: 'list' },
+    urgent && { prompt: `Par où commencer ${quote(urgent.title)} ?`, icon: 'check' },
+  ].filter((item): item is ChatStarter => Boolean(item));
+  const seen = new Set(previous);
+  const fresh = (items: readonly ChatStarter[]) => items.map((item) => ({ item, order: Number(seen.has(item.prompt)) + random() }))
+    .sort((a, b) => a.order - b.order).map(({ item }) => item);
+  const starters = new Map([...fresh(contextual.filter(({ prompt }) => !seen.has(prompt))).slice(0, 2), ...fresh(GENERIC_STARTERS)].map((item) => [item.prompt, item]));
+  return [...starters.values()].slice(0, CHAT_STARTERS);
 }
 
 const TASK_REF_KEYWORDS = 'tâche|tâches|tache|taches|task|tasks';

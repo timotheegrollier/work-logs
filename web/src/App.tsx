@@ -1293,6 +1293,8 @@ export default function App() {
       <AiChat
         open={showChat}
         projectId={creationProjectId ?? ''}
+        projectName={state?.projects.find(({ id }) => id === creationProjectId)?.name}
+        tasks={state?.tasks}
         categoryId={creationCategoryId}
         openTitle={openNoteTitle}
         openEntryId={openNote?.id}

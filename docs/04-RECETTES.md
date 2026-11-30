@@ -311,7 +311,8 @@ répondent au besoin exposé dans chaque exemple.
 | Sans clé ni modèle intégré, application ou PWA | Le premier geste IA appelle `/ai/chat/completions` sur le Worker WorkLogs, sans en-tête d’authentification. |
 | Quota du jour de Gemini Flash-Lite atteint | Flash répond ; **Modèles et quotas** montre Flash-Lite écarté, le motif, l’heure de retour (minuit à Los Angeles) et la limite indiquée par Google. |
 | Gemini et Gemma au bout de leur quota | « Quotas gratuits atteints. L’IA revient vers HH:MM. », sans nouvel appel jusque-là ; les résultats locaux s’affichent. |
-| GPT-OSS au bout de son quota ou lent | Llama 3.3 répond chez Groq ; **Modèles et quotas** montre GPT-OSS écarté, le motif et l’heure de retour. |
+| GPT-OSS 120B au bout de son quota ou lent | GPT-OSS 20B répond chez Groq ; **Modèles et quotas** montre GPT-OSS 120B écarté, le motif et l’heure de retour. |
+| Assistant : nouvelle conversation, puis « Autres idées » | Quatre demandes s’affichent aussitôt, sans requête ni « Actualisation » ; les premières citent la note ouverte, le projet ou une tâche ouverte ; « Autres idées » en montre d’autres. Le compteur IA ne bouge pas. |
 | Clé `GROQ_API_KEY` absente | Le fournisseur est sauté ; **Modèles et quotas** affiche « Pas encore activé sur le Worker WorkLogs, faute de clé : … ». |
 | Clé `GEMINI_API_KEY` absente ou refusée | Gemma 4 répond ; **Modèles et quotas** l’indique (« pas encore activé » ou « clé Gemini refusée »). |
 | Assistant avec un PDF | Au clic Envoyer, `/ai/pdf` sur le même Worker reçoit le PDF et le modèle reçoit seulement l’extrait. Si la conversion échoue, la pièce reste jointe et marquée non lue. |

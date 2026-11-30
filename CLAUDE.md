@@ -1,8 +1,8 @@
 # WorkLogs
 
-**État v0.95.1** (`package.json` fait foi). `./scripts/check.sh` passe le 2026-11-27 avec
-**2 269 tests**, dont un échec attendu. 390 API · 1 566 front (+1 attendu) · 49 desktop ·
-60 scripts · 34 Worker · 11 relais · 136 navigateur · 22 desktop e2e.
+**État v0.97.0** (`package.json` fait foi). `./scripts/check.sh` passe le 2026-11-30 avec
+**2 309 tests**, dont un échec attendu. 390 API · 1 601 front (+1 attendu) · 49 desktop ·
+60 scripts · 36 Worker · 11 relais · 139 navigateur · 22 desktop e2e.
 
 **Lot publié en v0.12.0 : éditeur Google Docs natif** (`codex/google-docs-integrated-editor`).
 Lire `docs/08-GOOGLE-DOCS.md` : la vraie page Google s'affiche dans la colonne centrale,

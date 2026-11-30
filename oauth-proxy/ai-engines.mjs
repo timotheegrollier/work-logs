@@ -17,12 +17,14 @@ export const PROVIDERS = {
 const PROVIDER_IDS = new Set([...Object.keys(PROVIDERS), 'cloudflare']);
 /**
  * Modèles fixes de Groq, essayés avant Gemini. `effort` : modèle qui raisonne et
- * accepte `reasoning_effort` (les autres le refusent).
+ * accepte `reasoning_effort` (les autres le refusent). Groq compte le quota par modèle :
+ * GPT-OSS 20B ajoute son propre lot de requêtes et de jetons du jour (Llama 3.3 70B, retiré le
+ * 2026-08-16, répondait 404).
  * shortcut: liste écrite à la main ; un modèle retiré répond 404 et reste écarté 6 h, à remplacer ici.
  */
 export const FIXED_ENGINES = [
   { id: 'openai/gpt-oss-120b', provider: 'groq', label: 'GPT-OSS 120B (Groq)', effort: true },
-  { id: 'llama-3.3-70b-versatile', provider: 'groq', label: 'Llama 3.3 70B (Groq)' },
+  { id: 'openai/gpt-oss-20b', provider: 'groq', label: 'GPT-OSS 20B (Groq)', effort: true },
 ];
 /**
  * Temps laissé aux modèles à clé avant Gemma : l'app abandonne à 30 s, Gemma répond en
@@ -299,7 +301,8 @@ export async function askEngine(engine, params, key, now, timeoutMs = CHAIN_BUDG
         model: engine.id,
         messages: params.messages,
         max_tokens: params.max_completion_tokens,
-        ...(engine.effort && { reasoning_effort: params.reasoning_effort ?? 'low' }),
+        // GPT-OSS refuse « minimal » (400) : sans ce repli, chaque demande légère sautait Groq.
+        ...(engine.effort && { reasoning_effort: !google && params.reasoning_effort === 'minimal' ? 'low' : params.reasoning_effort ?? 'low' }),
         ...(params.response_format && { response_format: params.response_format }),
       }),
       signal: AbortSignal.timeout(timeoutMs),
