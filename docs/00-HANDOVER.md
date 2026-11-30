@@ -1,6 +1,6 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
-## Assistant IA : suggestions locales, fil animé, Groq réparé — 2026-11-30 (après v0.97.0)
+## Assistant IA : suggestions locales, fil animé, Groq réparé — 2026-11-30, v0.98.0
 
 - **Suggestions d’accueil tirées sur l’appareil (§103).** Le renouvellement par l’IA de la v0.97.0
   retombait en silence sur les quatre mêmes exemples (quota de fond, délai de 8 s, cooldown) et
@@ -21,10 +21,10 @@
 - **NVIDIA essayé puis retiré le jour même (§103)** : son compte exige un numéro de téléphone.
   La chaîne reste Groq (GPT-OSS 120B puis 20B), Gemini, Gemma 4. Prochain essai : un fournisseur
   gratuit sans carte ni téléphone.
-- `WORKLOGS_E2E_PORT=8432 ./scripts/check.sh` : CHECK OK, 2 309 tests dont un échec attendu (8412 était
-  pris par une autre copie de travail).
+- Rebasé sur l’aperçu des pièces jointes (section suivante), puis
+  `WORKLOGS_E2E_PORT=8432 ./scripts/check.sh` : CHECK OK, 2 352 tests dont un échec attendu.
 
-## Aperçu des pièces jointes sans clic + visionneuse 3D (3MF/STL/OBJ) — 2026-11-30
+## Aperçu des pièces jointes sans clic + visionneuse 3D (3MF/STL/OBJ) — 2026-11-30, v0.98.0
 
 - **Aperçu intégré automatique** (`web/src/components/InlineAttachmentPreview.tsx`) sous chaque pièce
   jointe d’une note (section *Fichiers joints* de `EntryEditor`) : image, PDF, extrait de texte,
