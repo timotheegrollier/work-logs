@@ -6,6 +6,12 @@ import {
   AiError,
   AI_MODELS,
   OPENROUTER_AI_ENDPOINT,
+  BROWSER_AI_ENDPOINT,
+  BROWSER_AI_MODEL,
+  GROQ_AI_ENDPOINT,
+  GROQ_DEFAULT_MODEL,
+  aiDailyDefault,
+  isFreeAi,
   buildCompleteNotePrompt,
   buildMergePrompt,
   buildSearchTermsPrompt,
@@ -69,6 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   resetAiFallbackMemory();
   localStorage.clear();
 });
@@ -752,6 +759,58 @@ describe('OpenRouter gratuit explicite', () => {
     vi.stubGlobal('fetch', fetch);
     await expect(suggestSubtasks(free, 'Dossier')).rejects.toThrow(/surchargé/);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('services gratuits des réglages', () => {
+  const browser = { endpoint: BROWSER_AI_ENDPOINT, model: BROWSER_AI_MODEL, key: '', profile: '' };
+  const groq = { ...browser, endpoint: GROQ_AI_ENDPOINT, model: GROQ_DEFAULT_MODEL, key: 'gsk_test' };
+  const gemini = { ...browser, endpoint: GEMINI_AI_ENDPOINT, model: 'gemini-flash-latest', key: 'AIza-cle-gratuite' };
+
+  test('un ancien secret ne suit pas une sélection locale', () => {
+    saveAiSettings({ ...browser, key: 'ancienne-clé', model: 'ancien-modèle', profile: 'Mon profil' });
+    expect(readAiSettings()).toEqual({ ...browser, profile: 'Mon profil' });
+    expect(localStorage.getItem('worklogs-ai-key')).toBe('');
+    expect(isFreeAi(browser)).toBe(true);
+  });
+
+  test('une clé gratuite Gemini garde le grand quota local et ouvre Gemini Flash', () => {
+    expect(aiDailyDefault(gemini)).toBe(1000);
+    expect(isFreeAi(gemini)).toBe(true);
+  });
+
+  test('le choix navigateur peut tester son modèle et reste local même s’il est indisponible', async () => {
+    const prompt = vi.fn(async () => 'OK');
+    const availability = vi.fn(async () => 'available');
+    const fetch = vi.fn();
+    vi.stubGlobal('LanguageModel', { availability, create: vi.fn(async () => ({ prompt })) });
+    vi.stubGlobal('fetch', fetch);
+    await testAiConnection(browser);
+    expect(prompt).toHaveBeenCalledTimes(1);
+    availability.mockResolvedValue('unavailable');
+    await expect(testAiConnection(browser)).rejects.toThrow(/modèle du navigateur/);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(readAiUsage().requests).toBe(0);
+  });
+
+  test('Groq personnel utilise son projet et le mode JSON, avec un plafond adapté', async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => aiResponse('{"reply":"OK"}'));
+    vi.stubGlobal('fetch', fetch);
+    expect(isFreeAi(groq)).toBe(true);
+    expect(aiDailyDefault(groq)).toBe(1000);
+    await expect(testAiConnection({ ...groq, key: '' })).rejects.toThrow(/clé Groq personnelle/);
+    expect(fetch).not.toHaveBeenCalled();
+    await postChatCompletions(groq, 'le chat', 'Consignes JSON', 'Demande', 400, 1000, { json: true, effort: 'minimal' });
+    const [url, init] = fetch.mock.calls[0];
+    expect(url).toBe('https://api.groq.com/openai/v1/chat/completions');
+    expect(init).toMatchObject({ headers: { Authorization: 'Bearer gsk_test' }, redirect: 'error' });
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      model: GROQ_DEFAULT_MODEL, response_format: { type: 'json_object' }, reasoning_effort: 'low',
+    });
+    expect(readAiUsage().requests).toBe(1);
+    fetch.mockResolvedValue(aiResponse('', 429));
+    await expect(testAiConnection(groq)).rejects.toThrow(/Quota Groq atteint/);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
 

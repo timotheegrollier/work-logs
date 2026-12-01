@@ -2,7 +2,7 @@ import { useRef, type ComponentProps } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { applyChatProposal, askAssistant, type ChatAnswer, type ChatProposal } from '../ai-chat';
-import { AiCancelled } from '../ai-suggest';
+import { AiCancelled, BROWSER_AI_ENDPOINT, BROWSER_AI_MODEL, saveAiSettings } from '../ai-suggest';
 import type { EntrySummary, Task } from '../lib';
 import { AiChat } from './AiChat';
 
@@ -81,6 +81,14 @@ describe('assistant : conversation', () => {
     expect(usage).not.toHaveTextContent('Dernier modèle utilisé');
     act(() => { window.dispatchEvent(new CustomEvent('worklogs:ai-used', { detail: { model: 'gemini-3.5-flash-lite' } })); });
     expect(usage).toHaveTextContent('Dernier modèle utilisé : Gemini 3.5 Flash-Lite');
+  });
+
+  test('le pied du panneau indique une IA locale sans compteur', () => {
+    saveAiSettings({ endpoint: BROWSER_AI_ENDPOINT, model: BROWSER_AI_MODEL, key: '', profile: '' });
+    render(<Host />);
+    const usage = document.querySelector('.ai-chat-usage')!;
+    expect(usage).toHaveTextContent('IA sur cet appareil · sans quota quotidien');
+    expect(usage).not.toHaveTextContent('requêtes');
   });
 
   test('l’historique garde ce qui était affiché, dans l’ordre de l’écran : « et la deuxième ? » a un référent', async () => {

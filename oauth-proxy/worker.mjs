@@ -14,7 +14,7 @@
 // Déploiement et vérification : docs/08-GOOGLE-DOCS.md « Relais de jetons ».
 // Exports : `default`, et la classe du compteur partagé (objet durable déclaré dans `wrangler.toml`).
 
-import { askEngine, CHAIN_BUDGET_MS, engineChain, GEMMA_MODEL, nextReset, PROVIDERS, refreshCatalog, statusView, usageStore } from './ai-engines.mjs';
+import { askEngine, CHAIN_BUDGET_MS, ENGINE_ATTEMPT_MS, engineChain, GEMMA_MODEL, nextReset, PROVIDERS, refreshCatalog, statusView, usageStore } from './ai-engines.mjs';
 
 export { AiUsage } from './ai-engines.mjs';
 
@@ -52,6 +52,7 @@ const MAX_CHAT_TOKENS = 8000;
 const MAX_CHAT_IMAGES = 5;
 const MAX_IMAGE_BYTES = 5 * MIB;
 const MAX_CHAT_IMAGE_BYTES = 10 * MIB;
+const MIN_ENGINE_ATTEMPT_MS = 2_000;
 const IMAGE_DATA_PREFIX = /^data:image\/(?:jpeg|png|webp);base64,/;
 const CHAT_ROLES = new Set(['system', 'user', 'assistant']);
 const CHAT_FINISH_REASONS = new Set(['stop', 'length', 'content_filter']);
@@ -186,6 +187,7 @@ function chatParams(body) {
   if (textLength > MAX_CHAT_TEXT) throw BODY_TOO_LARGE;
   if (!messages.some(({ role }) => role === 'user')) return null;
   return {
+    imageCount,
     messages,
     temperature: typeof body.temperature === 'number' && body.temperature >= 0 && body.temperature <= 2 ? body.temperature : 0.4,
     max_completion_tokens: Math.min(maxTokens, MAX_CHAT_TOKENS),
@@ -279,17 +281,22 @@ async function chatCompletion(request, env, origin) {
   const store = usageStore(env);
   const state = await store.state();
   const blockedUntil = (id) => state?.models?.[id]?.blocked_until ?? 0;
+  const { imageCount, ...completion } = params;
+  const engines = engineChain(env, state, imageCount).filter(({ id }) => blockedUntil(id) <= Date.now());
   // Groq puis Gemini, dans un budget borné : Gemma garde de quoi répondre avant l'app.
   const deadline = Date.now() + CHAIN_BUDGET_MS;
-  for (const engine of engineChain(env, state)) {
+  // Les rédactions longues peuvent demander 8 000 jetons. Laisser 2 ms par jeton à ce débit.
+  const attemptBudget = Math.max(ENGINE_ATTEMPT_MS, 1_000 + completion.max_completion_tokens * 2);
+  for (const [index, engine] of engines.entries()) {
     const { id: model, provider } = engine;
-    if (blockedUntil(model) > Date.now()) continue;
     const left = deadline - Date.now();
-    if (left < 2_000) break;
-    const attempt = await askEngine(engine, params, env[PROVIDERS[provider].secret], Date.now(), left);
+    if (left < MIN_ENGINE_ATTEMPT_MS) break;
+    const canReserveFallback = index < engines.length - 1 && left >= 2 * MIN_ENGINE_ATTEMPT_MS;
+    const timeout = canReserveFallback ? Math.min(left - MIN_ENGINE_ATTEMPT_MS, attemptBudget) : left;
+    const attempt = await askEngine(engine, completion, env[PROVIDERS[provider].secret], Date.now(), timeout);
     const answer = attempt.result && chatAnswer(attempt.result, typeof attempt.result.model === 'string' ? attempt.result.model : model);
     if (answer) {
-      await store.record({ type: 'success', model, provider, resolved: answer.model, ...tokensOf(answer) });
+      await store.record({ type: 'success', model, provider, resolved: answer.model, limits: attempt.limits, ...tokensOf(answer) });
       return reply(answer, 200, origin);
     }
     await store.record(attempt.block
@@ -306,7 +313,7 @@ async function chatCompletion(request, env, origin) {
     });
   }
   try {
-    const { reasoning_effort: _effort, ...gemma } = params;
+    const { reasoning_effort: _effort, ...gemma } = completion;
     const upstream = await env.AI.run(GEMMA_MODEL, gemma, { returnRawResponse: true });
     const result = await upstream.json().catch(() => null);
     if (!upstream.ok) {

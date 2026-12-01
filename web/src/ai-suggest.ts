@@ -21,6 +21,11 @@ export interface AiSettings {
 
 export const GEMINI_AI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/openai';
 export const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+export const GROQ_AI_ENDPOINT = 'https://api.groq.com/openai/v1';
+export const GROQ_DEFAULT_MODEL = 'openai/gpt-oss-120b';
+const GROQ_TEXT_MODELS = new Set([GROQ_DEFAULT_MODEL, 'openai/gpt-oss-20b']);
+export const BROWSER_AI_ENDPOINT = 'worklogs:device';
+export const BROWSER_AI_MODEL = 'device';
 export const DEFAULT_AI_ENDPOINT = WORKLOGS_AI_ENDPOINT;
 /** Le Worker choisit : Groq, Gemini Flash-Lite et Flash, puis Gemma 4 (`oauth-proxy/ai-engines.mjs`, §98). */
 export const DEFAULT_AI_MODEL = 'worklogs-auto';
@@ -28,7 +33,7 @@ export const DEFAULT_AI_MODEL = 'worklogs-auto';
 const LEGACY_OVH_ENDPOINT = 'https://oai.endpoints.kepler.ai.cloud.ovh.net/v1';
 export const OPENROUTER_AI_ENDPOINT = 'https://openrouter.ai/api/v1';
 const GOOGLE_AI_CONSENT = 'worklogs-ai-google-consent';
-const GOOGLE_FREE_MODELS = new Set([GEMINI_DEFAULT_MODEL, 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite']);
+const GOOGLE_FREE_MODELS = new Set([GEMINI_DEFAULT_MODEL, 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'gemini-flash-latest']);
 const LEGACY_GEMINI_DEFAULTS = new Set([GEMINI_DEFAULT_MODEL, 'gemini-3-flash-preview', 'gemini-2.5-flash-lite', 'gemini-2.0-flash']);
 const normalizedEndpoint = (endpoint: string) => endpoint.trim().replace(/\/+$/, '');
 const isOpenRouter = (endpoint: string) => normalizedEndpoint(endpoint) === OPENROUTER_AI_ENDPOINT;
@@ -39,6 +44,18 @@ const googleKey = (key: string) => /^(AIza|AQ\.)/.test(key);
 export function isAnonymousAi({ endpoint }: Pick<AiSettings, 'endpoint'>): boolean {
   const url = normalizedEndpoint(endpoint);
   return url === DEFAULT_AI_ENDPOINT || url === LEGACY_OVH_ENDPOINT;
+}
+
+export function isGroqTextAi({ endpoint, model }: Pick<AiSettings, 'endpoint' | 'model'>): boolean {
+  return normalizedEndpoint(endpoint) === GROQ_AI_ENDPOINT && GROQ_TEXT_MODELS.has(model.trim());
+}
+
+export function isBrowserAi({ endpoint }: Pick<AiSettings, 'endpoint'>): boolean {
+  return normalizedEndpoint(endpoint) === BROWSER_AI_ENDPOINT;
+}
+
+export function isLocalOnlyAi(settings: Pick<AiSettings, 'endpoint'>): boolean {
+  return isBrowserAi(settings);
 }
 
 export function isGoogleAiEndpoint(endpoint: string): boolean {
@@ -60,7 +77,8 @@ export function saveGoogleAiConsent(accepted: boolean): void {
 
 export function isFreeAi({ endpoint, model }: Pick<AiSettings, 'endpoint' | 'model'>): boolean {
   const id = model.trim();
-  return isAnonymousAi({ endpoint }) || isGeminiEndpoint(endpoint) && GOOGLE_FREE_MODELS.has(id)
+  return isAnonymousAi({ endpoint }) || isLocalOnlyAi({ endpoint }) || isGroqTextAi({ endpoint, model })
+    || isGeminiEndpoint(endpoint) && GOOGLE_FREE_MODELS.has(id)
     || isOpenRouter(endpoint) && (id === 'openrouter/free' || /^[\w.-]+\/[\w.-]+:free$/.test(id));
 }
 
@@ -81,6 +99,7 @@ export const AI_MODELS: AiModelOption[] = [
   { id: DEFAULT_AI_MODEL, label: 'WorkLogs gratuit — Groq, Gemini, Gemma 4 en secours (défaut)' },
   { id: GEMINI_DEFAULT_MODEL, label: 'Gemini 3.5 Flash-Lite — gratuit' },
   { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite — gratuit' },
+  { id: 'gemini-flash-latest', label: 'Gemini Flash — gratuit, conversation plus poussée' },
 ];
 
 /** Valeur du select quand le modèle enregistré n'est dans aucune option. */
@@ -136,7 +155,10 @@ export function readAiSettings(): AiSettings {
   const endpoint = savedEndpoint || envEndpoint;
   const envModel = normalizedEndpoint(endpoint) === normalizedEndpoint(envEndpoint) ? envDefault('VITE_DEFAULT_AI_MODEL') : '';
   if (isAnonymousAi({ endpoint })) return { endpoint: DEFAULT_AI_ENDPOINT, model: DEFAULT_AI_MODEL, key: '', profile };
-  const model = savedModel || envModel || (isGeminiEndpoint(endpoint) ? GEMINI_DEFAULT_MODEL : DEFAULT_AI_MODEL);
+  if (isBrowserAi({ endpoint })) return { endpoint: BROWSER_AI_ENDPOINT, model: BROWSER_AI_MODEL, key: '', profile };
+  const defaultModel = isGeminiEndpoint(endpoint) ? GEMINI_DEFAULT_MODEL
+    : normalizedEndpoint(endpoint) === GROQ_AI_ENDPOINT ? GROQ_DEFAULT_MODEL : DEFAULT_AI_MODEL;
+  const model = savedModel || envModel || defaultModel;
   const key = stored(LS_KEY) ?? (savedEndpoint ? '' : envDefault('VITE_DEFAULT_AI_KEY')).trim();
   const wrongKey = isOpenRouter(endpoint) && googleKey(key) || isGoogleAiEndpoint(endpoint) && !googleKey(key);
   return { endpoint, model, key: wrongKey ? '' : key, profile };
@@ -146,7 +168,7 @@ export function saveAiSettings(settings: AiSettings): void {
   try {
     localStorage.setItem(LS_ENDPOINT, settings.endpoint.trim());
     localStorage.setItem(LS_MODEL, settings.model.trim());
-    localStorage.setItem(LS_KEY, isAnonymousAi(settings) ? '' : settings.key.trim());
+    localStorage.setItem(LS_KEY, isAnonymousAi(settings) || isLocalOnlyAi(settings) ? '' : settings.key.trim());
     localStorage.setItem(LS_PROFILE, settings.profile.trim());
     localStorage.setItem(LS_PROVIDER_V2, '1');
   } catch {
@@ -157,7 +179,13 @@ export function saveAiSettings(settings: AiSettings): void {
 import { aiBudgetRefusal, aiResetTime, DEFAULT_WORKLOGS_DAILY_REQUESTS, estimateTokens, recordAiUsage, reserveAiRequest } from './ai-budget';
 
 export function aiDailyDefault(settings: Pick<AiSettings, 'endpoint'>): number | undefined {
-  return isAnonymousAi(settings) ? DEFAULT_WORKLOGS_DAILY_REQUESTS : undefined;
+  if (isAnonymousAi(settings)) return DEFAULT_WORKLOGS_DAILY_REQUESTS;
+  const endpoint = normalizedEndpoint(settings.endpoint);
+  return endpoint === GROQ_AI_ENDPOINT || endpoint === GEMINI_AI_ENDPOINT ? 1000 : undefined;
+}
+
+export function aiSettingsBudgetRefusal(settings: Pick<AiSettings, 'endpoint' | 'background'>): string | null {
+  return isLocalOnlyAi(settings) ? null : aiBudgetRefusal(Boolean(settings.background), aiDailyDefault(settings));
 }
 import { getChecklistItems } from './markdown';
 
@@ -441,7 +469,9 @@ export function aiUnavailableMessage(feature: string): string {
  * intégrée déjà prête. Sert à ne pas charger tout le contexte pour rien.
  */
 export async function canUseAi(settings: AiSettings): Promise<boolean> {
+  if (isBrowserAi(settings)) return (await readDeviceAiStatus()).state === 'available';
   if (isAnonymousAi(settings) || isLocalAiEndpoint(settings.endpoint)) return true;
+  if (isGroqTextAi(settings)) return Boolean(settings.key.trim());
   if (settings.key.trim()) return !isGoogleAiEndpoint(settings.endpoint) || readGoogleAiConsent();
   return (await readDeviceAiStatus()).state === 'available';
 }
@@ -511,6 +541,20 @@ function geminiUrls(candidate: {
   return [];
 }
 
+async function localCompletion(
+  settings: AiSettings, system: string, user: string, timeoutMs: number, options: CompletionOptions,
+): Promise<string> {
+  const { signal } = settings;
+  if (options.media?.length || options.onUrlsRead) throw new AiError('Ce modèle local traite les demandes de texte.');
+  const answer = await deviceCompletion(system, user, { json: options.json, signal, timeoutMs }).catch((cause: unknown) => {
+    if (signal?.aborted) throw new AiCancelled();
+    throw cause;
+  });
+  if (signal?.aborted) throw new AiCancelled();
+  if (answer !== null) return answer;
+  throw new AiError('Le modèle du navigateur n’a pas répondu. Vérifie sa disponibilité dans ⚙ Paramètres.');
+}
+
 /**
  * Le chemin anonyme essaie les modèles gratuits disponibles dans un même délai.
  * Une actualisation automatique se limite à un essai. Les fournisseurs explicites
@@ -532,6 +576,11 @@ export async function postChatCompletions(
     if (settings.signal?.aborted) throw new AiCancelled();
   };
   stopped();
+  if (isLocalOnlyAi(settings)) return localCompletion(settings, system, user, timeoutMs, options);
+  if (isGroqTextAi(settings)) {
+    if (!key) throw new AiError('Ajoute ta clé Groq personnelle dans ⚙ Paramètres → Assistance IA.');
+    if (options.media?.length) throw new AiError('Ce modèle Groq traite les demandes de texte.');
+  }
   if (!key && !local) {
     // Sans clé ni compte : l’IA intégrée au navigateur, sur l’appareil. Les
     // lectures de médias et d'URL ne sont pas de son ressort : le repli local
@@ -558,7 +607,7 @@ export async function postChatCompletions(
   if (isOpenRouter(settings.endpoint) && googleKey(key)) {
     throw new AiError('Colle une clé OpenRouter dans ⚙ Paramètres pour remplacer la clé Google.');
   }
-  const refusal = aiBudgetRefusal(Boolean(settings.background), aiDailyDefault(settings));
+  const refusal = aiSettingsBudgetRefusal(settings);
   if (refusal) throw new AiBudgetError(refusal);
   if (anonymous) {
     if (options.media?.some(({ mimeType }) => mimeType === 'application/pdf')) {
@@ -698,14 +747,17 @@ async function postReserved(
   const endpoint = normalizedEndpoint(settings.endpoint);
   const gemini = GEMINI_ENDPOINT.test(settings.endpoint.trim());
   const openRouter = isOpenRouter(endpoint);
+  const groq = endpoint === GROQ_AI_ENDPOINT;
+  const groqText = isGroqTextAi({ endpoint, model });
   const anonymous = isAnonymousAi({ endpoint });
   const freeOpenRouter = openRouter && isFreeAi({ endpoint, model });
   const { effort, media = [], onUrlsRead, json } = options;
   const hasPdf = media.some(({ mimeType }) => mimeType === 'application/pdf');
   const native = gemini && (onUrlsRead || hasPdf);
   // « none » coupe la réflexion des 2.5 Flash ; 2.5 Pro ne la coupe pas, « minimal » la réduit.
-  const reasoning = (!gemini && !anonymous) || native || !effort || effortRefused.has(model) ? undefined
-    : effort === 'minimal' && model.startsWith('gemini-2.5-flash') ? 'none' : effort;
+  const reasoning = (!gemini && !anonymous && !groqText) || native || !effort || effortRefused.has(model) ? undefined
+    : effort === 'minimal' && model.startsWith('gemini-2.5-flash') ? 'none'
+      : effort === 'minimal' && groqText ? 'low' : effort;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (key) {
     if (native) headers['x-goog-api-key'] = key;
@@ -730,7 +782,7 @@ async function postReserved(
       temperature: 0.4,
       max_tokens: maxTokens,
       ...(reasoning && { reasoning_effort: reasoning }),
-      ...((openRouter || anonymous) && json && { response_format: { type: 'json_object' } }),
+      ...((openRouter || anonymous || groqText) && json && { response_format: { type: 'json_object' } }),
       ...(freeOpenRouter && {
         provider: {
           data_collection: 'deny',
@@ -757,7 +809,7 @@ async function postReserved(
       method: 'POST',
       headers,
       body: JSON.stringify(request.body),
-      ...((native || openRouter || anonymous) && { redirect: 'error' }),
+      ...((native || openRouter || anonymous || groq) && { redirect: 'error' }),
       ...(anonymous && { credentials: 'omit' }),
       signal: controller.signal,
     });
@@ -779,7 +831,9 @@ async function postReserved(
       }
       throw new AiTryNext(gemini
         ? `Quota gratuit de Google atteint : réessaie dans une minute. S’il s’agit du quota du jour, il revient à ${aiResetTime()}.`
-        : openRouter ? OPENROUTER_QUOTA_MESSAGE : 'Limite du service IA atteinte : réessaie dans une minute.', false, true);
+        : openRouter ? OPENROUTER_QUOTA_MESSAGE : groq
+          ? 'Quota Groq atteint. Consulte les limites de ton compte Groq ou choisis un autre service dans ⚙ Paramètres.'
+          : 'Limite du service IA atteinte : réessaie dans une minute.', false, true);
     }
     // OpenRouter peut envoyer les en-têtes avant que le modèle ait terminé.
     // Le délai et « Arrêter » couvrent aussi la lecture du corps.
@@ -842,7 +896,7 @@ async function postReserved(
   const total = native ? body?.usageMetadata?.totalTokenCount : body?.usage?.total_tokens;
   const finish = native ? candidate?.finishReason : choice?.finish_reason;
   recordAiUsage(typeof total === 'number' && total > 0 ? total : estimateTokens(system + user + (typeof content === 'string' ? content : '')) + mediaTokens, background);
-  if (anonymous && typeof body?.model === 'string') announceAiModel(body.model);
+  if ((anonymous || groq) && typeof body?.model === 'string') announceAiModel(body.model);
   // Avant le contenu vide : un blocage peut n'avoir aucun texte, et « réessaie » serait faux.
   if (finish === 'content_filter' || finish === 'SAFETY' || body?.promptFeedback?.blockReason) throw new AiTryNext('Réponse IA bloquée par le filtre du fournisseur : reformule ou retire le passage concerné.', false, true, true);
   if (typeof content !== 'string' || !content.trim()) throw new AiTryNext('Réponse IA illisible : réessaie.', false, false, true);

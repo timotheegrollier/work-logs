@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import App from './App';
 import { seedData } from './test/server';
 import { api as clientApi } from './lib';
-import { DEFAULT_AI_MODEL } from './ai-suggest';
+import { DEFAULT_AI_MODEL, GROQ_AI_ENDPOINT, GROQ_DEFAULT_MODEL } from './ai-suggest';
 import { useAppHarness, api, reopenApi, journal, board, filters, row, seedGoogleLink, aiBodies, mockAiSuggest, openDisplaySettings } from './test/app-harness';
 import { makeZip } from './test/zip-writer';
 
@@ -249,6 +249,23 @@ describe('réglages IA', () => {
     await user.click(testConnection);
     expect(await within(dialog).findByText(/Connexion vérifiée/)).toBeVisible();
     expect(aiBodies).toMatchObject([{ model: DEFAULT_AI_MODEL }]);
+  });
+
+  test('configure une clé Groq personnelle depuis les paramètres sans saisir d’adresse de serveur', async () => {
+    const user = userEvent.setup();
+    mockAiSuggest('OK');
+    render(<App />);
+    await screen.findByRole('region', { name: 'Journal' });
+    await user.click(screen.getByRole('button', { name: 'Compte et paramètres' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Paramètres' }));
+    const settings = within(await screen.findByRole('region', { name: 'Assistance IA' }));
+    await user.selectOptions(settings.getByLabelText('Service IA'), GROQ_AI_ENDPOINT);
+    expect(settings.getByLabelText('Endpoint IA')).not.toBeVisible();
+    await user.type(settings.getByLabelText('Clé IA'), 'gsk_cle-personnelle');
+    expect(aiBodies).toHaveLength(0);
+    await user.click(settings.getByRole('button', { name: 'Tester la connexion' }));
+    await settings.findByText(/Connexion vérifiée/);
+    expect(aiBodies).toMatchObject([{ model: GROQ_DEFAULT_MODEL }]);
   });
 
   test('ouvre la fiche du projet actif et teste la connexion sans ouvrir les réglages avancés', async () => {

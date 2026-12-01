@@ -223,6 +223,19 @@ describe('pièces jointes de la conversation', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  test('les PDF et images restent non lus avec un modèle Groq personnel de texte', async () => {
+    mockState();
+    const calls = stubAi(json({ reply: 'Je peux exploiter le texte collé.' }));
+    const answer = await ask({ text: 'Analyse ces pièces.', attachments: [
+      { id: 'pdf', name: 'rapport.pdf', kind: 'pdf', file: new Blob(['%PDF-PRIVÉ'], { type: 'application/pdf' }) },
+      { id: 'photo', name: 'atelier.png', kind: 'image', file: new Blob(['PNG-PRIVÉ'], { type: 'image/png' }) },
+    ] }, { ...settings, endpoint: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b' });
+    expect(calls).toHaveLength(1);
+    expect(user(calls[0])).toContain('"name":"rapport.pdf","type":"pdf","unread":true');
+    expect(user(calls[0])).toContain('"name":"atelier.png","type":"image","unread":true');
+    expect(answer).toMatchObject({ unreadAttachmentIds: ['pdf', 'photo'], notice: expect.stringContaining('Le modèle choisi ne lit pas') });
+  });
+
   test('annonce un fichier non lisible sans envoyer son contenu, et le garde pour la suite', async () => {
     mockState();
     const calls = stubAi(json({ reply: 'Je garde ce fichier.' }), json({ reply: 'Toujours là.' }));
@@ -236,7 +249,7 @@ describe('pièces jointes de la conversation', () => {
     expect(prompt).toContain('"unread":true');
     expect(prompt).not.toContain('binaire secret');
     expect(typeof prompt).toBe('string');
-    expect(system(calls[0])).toContain('Une pièce « unread » n’a pas été lue');
+    expect(system(calls[0])).toContain('Une URL sans extrait ou une pièce « unread » n’a pas été lue.');
 
     await ask({ text: 'Et ensuite ?', history: [{ role: 'user', text: '', attachments: [opaque] }, { role: 'assistant', text: 'Je garde ce fichier.' }] });
     expect(user(calls[1])).toContain('"previous":true,"unread":true');
@@ -659,10 +672,10 @@ describe('lecture locale et classement', () => {
     expect(system(calls[0])).toContain('dates relatives');
     expect(system(calls[0])).toContain('Commence par la réponse concrète');
     expect(system(calls[0])).toContain('Appuie les faits sur les données lues');
-    expect(system(calls[0])).toContain('Une priorité ou une échéance ne prouve aucun prérequis technique');
-    expect(system(calls[0])).toContain('donne les étapes suivantes dans une liste numérotée');
-    expect(system(calls[0])).toContain('Réserve la clarification à « question » et les relances facultatives à « suggestions »');
-    expect(system(calls[0])).toContain('Utilise du Markdown sans HTML ni images.');
+    expect(system(calls[0])).toContain('une échéance ou une priorité ne prouve aucun prérequis technique');
+    expect(system(calls[0])).toContain('la première action et sa raison, puis les étapes suivantes dans une liste numérotée');
+    expect(system(calls[0])).toContain('S’il manque un choix décisif, avance sur ce qui est certain et pose une seule « question »');
+    expect(system(calls[0])).toContain('Markdown aéré sans HTML ni images');
     expect(system(calls[0])).toContain('Donne à chaque nouvelle tâche des sous-tâches');
     expect(system(calls[0])).toContain('"checklist_updates":[{"n":1,"checked":true}]');
     expect(system(calls[0])).toContain('{"reply":"…","show_tasks":[n],"show_documents":[n],"actions":[…],"search":["mot"],"suggestions":["…"]}');
@@ -682,6 +695,104 @@ describe('lecture locale et classement', () => {
 });
 
 describe('appels au modèle', () => {
+  test('résume la note explicitement demandée dès le premier appel, sans les autres données ni schéma d’écriture', async () => {
+    const title = 'Relevés de pression et de débit après la dernière intervention sur le circuit nord';
+    const source = entry('e1', { title, excerpt: 'La pompe reste arrêtée.' });
+    mockState({ entries: [source, entry('secret', { title: 'Relevés de la tuyauterie confidentielle' })], tasks: [task('other', { title: 'Tâche sans rapport' })] });
+    const read = vi.spyOn(api, 'entry').mockResolvedValue({
+      ...source, created_at: source.updated_at, attachments: [],
+      content_md: 'La pompe reste arrêtée.\n\n- [x] Pression relevée : 2,5 bars.\n- [ ] Commander le joint V12.',
+    });
+    const calls = stubAi(json({
+      reply: `Dans « ${title.slice(0, 59)}… », la pression relevée est 2,5 bars. La prochaine étape est de commander le joint V12.`,
+      suggestions: ['Prépare les étapes de remplacement du joint V12'],
+      actions: [{ kind: 'create_task', title: 'Achat non autorisé par cette demande' }],
+      read_entries: [1],
+    }));
+    const answer = await ask({ text: 'Résume la note ouverte.', openEntryId: source.id }, { ...settings, endpoint: GEMINI_AI_ENDPOINT, model: legacyGeminiModel });
+    expect(read).toHaveBeenCalledExactlyOnceWith(source.id);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ max_tokens: 1536, reasoning_effort: 'low' });
+    expect(system(calls[0])).not.toContain('create_task');
+    const prompt = user(calls[0]);
+    expect(prompt).toContain('Pression relevée : 2,5 bars');
+    expect(prompt.match(/La pompe reste arrêtée/g)).toHaveLength(1);
+    expect(prompt).not.toContain('confidentielle');
+    expect(prompt).not.toContain('Tâche sans rapport');
+    expect(answer).toMatchObject({
+      reply: expect.stringContaining(`« ${title} »`), documents: [expect.objectContaining({ id: source.id })],
+      proposals: [], suggestions: ['Prépare les étapes de remplacement du joint V12'],
+    });
+  });
+
+  test('la note demandée reste ouvrable et sa case non cochée fournit une prochaine étape sans nouvel appel', async () => {
+    const source = entry('e1', { title: 'Relevés du matin' });
+    mockState({ entries: [source] });
+    vi.spyOn(api, 'entry').mockResolvedValue({
+      ...source, created_at: source.updated_at, attachments: [],
+      content_md: '- [x] Relever la pression.\n- [ ] Commander le joint V12.',
+    });
+    const calls = stubAi(json({ reply: 'Il reste une étape.\\n\\n- Commander le joint V12.' }));
+    const result = await ask({ text: 'Résume la note « Relevés du matin ».' });
+    expect(result).toMatchObject({
+      reply: 'Il reste une étape.\n\n- Commander le joint V12.',
+      documents: [expect.objectContaining({ id: source.id })],
+      suggestions: ['Prépare l’étape « Commander le joint V12. »'],
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('une note Google explicitement demandée conserve seulement son titre et sa date', async () => {
+    const source = entry('g1', { title: 'Travaux en cours', google_document_id: 'google', excerpt: 'TEXTE GOOGLE À GARDER LOCAL' });
+    mockState({ entries: [source] });
+    const read = vi.spyOn(api, 'entry');
+    const calls = stubAi(json({ reply: 'Je n’ai pas accès au texte de « Travaux en cours ».' }));
+    const result = await ask({ text: 'Résume la note « Travaux en cours ».' });
+    expect(read).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(user(calls[0])).not.toContain('TEXTE GOOGLE');
+    expect(result).toMatchObject({ notice: expect.stringContaining('Texte indisponible'), documents: [expect.objectContaining({ id: source.id })] });
+  });
+
+  test('la demande de tâches en retard ne transmet que la sélection et garde des résultats locaux si l’IA est indisponible', async () => {
+    const overdue = task('late', { title: 'Appeler le fournisseur', due_date: '2021-01-01' });
+    const unrelated = task('other', { title: 'Classer les archives' });
+    const complete = task('done', { title: 'Envoyer le bon', status: 'done', due_date: '2021-01-01' });
+    const state = mockState({ tasks: [unrelated, overdue, complete] });
+    const calls = stubAi(json({ reply: 'Commence par « Appeler le fournisseur » : son échéance est dépassée.' }));
+    const text = 'Quelles tâches sont en retard ?';
+    const result = await ask({ text });
+    expect(state).toHaveBeenCalledExactlyOnceWith('');
+    expect(calls).toHaveLength(1);
+    expect(titles(user(calls[0]))).toEqual(['Appeler le fournisseur']);
+    expect(user(calls[0])).toContain('Périmètre : Tâches en retard (total : 1)');
+    expect(result.tasks).toEqual([overdue]);
+    const fallback = await ask({ text }, { ...settings, key: '' });
+    expect(fallback).toMatchObject({ reply: 'Tâches en retard : 1.', tasks: [overdue], usedAi: false, proposals: [] });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('une demande mixte conserve le protocole d’action et le plafond pour rédiger une proposition', async () => {
+    mockState();
+    const calls = stubAi(json({ reply: 'Je te propose de noter les suites.', actions: [{ kind: 'create_note', title: 'Suites à noter' }] }));
+    const result = await ask({ text: 'Résume cette note et crée une note de suivi.' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].max_tokens).toBe(4096);
+    expect(system(calls[0])).toContain('"kind":"create_note"');
+    expect(result.proposals).toEqual([expect.objectContaining({ kind: 'create_note', title: 'Suites à noter' })]);
+  });
+
+  test('un titre partagé par plusieurs notes ne désigne pas une source certaine', async () => {
+    mockState({ entries: [entry('a', { title: 'Chantier nord' }), entry('b', { title: 'Chantier nord' })] });
+    const read = vi.spyOn(api, 'entry');
+    const calls = stubAi(json({ reply: 'Deux notes s’appellent « Chantier nord ».' }));
+    const result = await ask({ text: 'Résume la note « Chantier nord ».' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].max_tokens).toBe(4096);
+    expect(read).not.toHaveBeenCalled();
+    expect(result.documents).toEqual([]);
+  });
+
   test('« tâche1 », « tâche 2 »… sont réécrits en titre exact, jamais un numéro interne dans la réponse', async () => {
     mockState({
       tasks: [task('t1', { title: 'Réparer la pompe' }), task('t2', { title: 'Appeler le plombier' }), task('t3', { title: 'Commander les joints' })],
@@ -801,10 +912,23 @@ describe('appels au modèle', () => {
     const calls = stubAi(json({ reply: 'Je cherche.', search: ['introuvable', 'pompe'], show_tasks: [1], actions: [{ kind: 'update_task', n: 1, status: 'doing' }] }), json({ reply: 'Jamais.' }));
     const answer = await ask({ text: 'pompe' });
     expect(calls).toHaveLength(1);
-    expect(answer.reply).toBe('Rien de plus trouvé pour « introuvable », « pompe ».');
+    expect(answer.reply).toBe('Rien de plus trouvé pour « introuvable ».');
     expect(answer.usedAi).toBe(true);
     expect(answer.tasks.map(({ id }) => id)).toEqual(['t1']);
     expect(answer.proposals).toEqual([expect.objectContaining({ kind: 'update_task', taskId: 't1' })]);
+  });
+
+  test('les recherches déjà faites ne repartent pas et une réponse utile reste quand aucun résultat ne s’ajoute', async () => {
+    const state = mockState({ tasks: [task('t1', { title: 'Réviser la pompe' })] });
+    const calls = stubAi(
+      json({ reply: 'La tâche de la pompe est toujours ouverte.', search: ['pOMPE'] }),
+      json({ reply: 'La note n’établit aucun prérequis.', search: ['vanne', 'pompe'] }),
+    );
+    expect((await ask({ text: 'pompe' })).reply).toBe('La tâche de la pompe est toujours ouverte.');
+    expect(state.mock.calls.map(([q]) => q)).toEqual(['', 'pompe']);
+    expect((await ask({ text: 'pompe' })).reply).toBe('La note n’établit aucun prérequis.');
+    expect(state.mock.calls.map(([q]) => q)).toEqual(['', 'pompe', '', 'pompe', 'vanne']);
+    expect(calls).toHaveLength(2);
   });
 
   test('un terme démesuré ne part pas en recherche, qu’il vienne du modèle ou de la demande', async () => {
@@ -844,12 +968,12 @@ describe('réponse du modèle', () => {
     const result = await ask({ text: 'Prépare le contrôle.' });
     expect(calls).toHaveLength(2);
     expect(user(calls[1])).toContain('Contrôler la pression et la température.');
-    expect(system(calls[1])).toContain('lis le contexte, puis pose la « question » utile');
-    expect(system(calls[1])).toContain('avant les actions, avec 2 à');
-    expect(system(calls[1])).toContain('Si la cible, l’endroit ou le format restent ambigus, demande avant d’agir.');
-    expect(system(calls[1])).toContain('Si la demande est précise, avance.');
-    expect(system(calls[1])).toContain('Réponds simplement aux salutations et aux remerciements. Rattache les relances courtes à l’échange en cours.');
-    expect(system(calls[1])).toContain('Si une demande de suivi (« alors ? ») n’a pas d’autre sujet, fais le point sur la note ouverte et les tâches en cours');
+    expect(system(calls[1])).toContain('S’il manque un choix décisif, avance sur ce qui est certain et pose une seule « question »');
+    expect(system(calls[1])).toContain('avec 2 à');
+    expect(system(calls[1])).toContain('Si la cible ou le changement reste ambigu, pose la question avant toute action.');
+    expect(system(calls[1])).toContain('Propose la prochaine étape concrète quand elle aide.');
+    expect(system(calls[1])).toContain('reprends le dernier point utile ; la demande actuelle prime. Salutations et remerciements : réponds simplement.');
+    expect(system(calls[1])).toContain('Si une demande de suivi (« alors ? ») n’a pas de sujet dans l’échange, fais le point à partir de la note ouverte et des tâches en cours');
     expect(system(calls[1])).toContain('checklist → cases « - [ ] »');
     expect(system(calls[1])).toContain('jamais de puces ordinaires après une checklist');
     expect(result.question).toEqual(question);
@@ -869,7 +993,7 @@ describe('réponse du modèle', () => {
     });
     expect(calls).toHaveLength(1);
     expect(state).not.toHaveBeenCalledWith('vanne');
-    expect(system(calls[0])).toContain('La demande actuelle prime sur l’objectif initial.');
+    expect(system(calls[0])).toContain('la demande actuelle prime');
   });
 
   test('suites proposées : texte court, sans doublon, trois au plus, et aucune à côté d’une question', async () => {

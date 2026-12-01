@@ -152,7 +152,7 @@ export async function deviceCompletion(
   }
 }
 
-/** Vrai quand un endpoint local (Ollama, LM Studio…) peut se passer de clé. */
+/** Vrai quand un endpoint local (LM Studio, par exemple) peut se passer de clé. */
 export function isLocalAiEndpoint(endpoint: string): boolean {
   try {
     const { hostname } = new URL(endpoint.trim());

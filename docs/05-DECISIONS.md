@@ -4240,3 +4240,35 @@ locale ne dise, et inventait parfois des sujets (« la réunion de cadrage »).
 `AiChat.test.tsx` (clic, « Autres idées », nouveau fil, « Régénérer »), `e2e/ai-chat.spec.ts`
 (aucune requête avant le clic), `oauth-proxy/worker.test.mjs` (GPT-OSS 20B en relais, « minimal »
 → « low » pour Groq).
+
+## 104. Réponses de l’assistant et choix du service IA — 2026-12-01
+
+Un résumé de la note ouverte ou d’un document cité par son titre exact peut lire le texte
+local dès le premier appel. Les questions directes sur les tâches en retard ou en cours
+reçoivent une sélection issue du journal et le nombre total. Ces consultations ont un prompt
+plus court et un maximum de 1 536 jetons en sortie. Le fil s’appuie sur les derniers échanges
+et l’objectif initial. Les suites proposées sont propres au sujet. Les changements de données
+passent toujours par la confirmation et les mêmes validations. Une recherche supplémentaire
+sans résultat nouveau ne déclenche pas d’appel au modèle.
+
+Le choix du service est visible dans Assistance IA, accessible depuis l’assistant par
+« Réglages IA ». Le Worker WorkLogs reste sélectionné par défaut et conserve les quotas
+partagés. Une clé personnelle Groq appelle directement le fournisseur sur son propre quota
+Free. La clé Gemini personnelle conserve le consentement avant envoi. Le changement de
+service efface la clé active pour éviter de l’envoyer au mauvais fournisseur.
+
+L’utilisateur peut choisir explicitement le modèle texte intégré au navigateur. Il utilise
+les ressources de l’appareil, sans quota WorkLogs en ligne ni relais cloud pour les pièces ;
+le téléchargement reste déclenché par l’utilisateur. **Ollama est écarté** : Timo ne
+l’installera pas, et WorkLogs ne demande aucun serveur d’inférence local. Un endpoint local
+compatible OpenAI reste configurable à la main dans les réglages avancés.
+
+Les clés personnelles gratuites gardent un plafond local de 1 000 requêtes par jour, aligné
+sur les paliers gratuits de Groq et de Gemini, au lieu de 50 pour les autres services.
+Gemini Flash reste proposé à côté des Flash-Lite : meilleur en conversation, avec le quota
+gratuit plus resserré de Google.
+
+Le Worker ajoute Qwen 3.8 27B après les deux GPT-OSS pour le texte. Les demandes avec
+jusqu’à trois images l’essaient directement. Le passage au modèle suivant est borné même
+si le premier a déjà envoyé ses en-têtes et tarde à finir. Les limites Groq connues sont lues
+dans les réponses et les refus. [Quotas Groq](https://console.groq.com/docs/rate-limits).

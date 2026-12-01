@@ -1,5 +1,39 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Assistant ciblé et choix du service IA (WorkLogs, Groq, Gemini, navigateur) — 2026-12-01, v0.98.1
+
+- **Réponses ciblées.** Un résumé de la note ouverte, ou d’une note désignée par son titre exact
+  entre guillemets, lit son texte sur l’appareil dès le premier appel ; une question sur les tâches
+  en retard ou en cours reçoit une sélection et le nombre total. Prompt plus court, 1 536 jetons
+  de sortie au plus, suites propres au sujet, et pas de nouvel appel quand une recherche
+  n’apporte rien de neuf (`web/src/ai-chat.ts`). Décision : `05-DECISIONS.md` §104.
+- **Choix du service.** Paramètres → Assistance IA présente une liste **Service IA** : WorkLogs
+  gratuit (défaut, quotas partagés du Worker), Groq avec une clé personnelle gratuite (GPT-OSS
+  120B et 20B), Gemini avec une clé personnelle gratuite (Flash-Lite, ou Gemini Flash pour la
+  conversation), et **modèle du navigateur** sur l’appareil. Le bouton **Réglages IA** de
+  l’assistant ouvre ce choix (`App.tsx` distingue `'general'` et `'ai'` et place le focus sur
+  `#worklogs-ai-service`). Changer de service efface la clé active pour ne pas l’envoyer au
+  mauvais fournisseur ; les anciens réglages par défaut migrent comme avant. Plafonds locaux :
+  1 000 requêtes par jour avec une clé personnelle Groq ou Gemini (paliers gratuits), 50 avec un
+  autre service externe, aucun avec le navigateur, 150 avec le service gratuit WorkLogs.
+- **Ollama écarté.** Timo ne l’installera pas ; WorkLogs n’embarque aucun serveur d’inférence
+  local et n’appelle pas `127.0.0.1:11434`. Un endpoint local compatible OpenAI reste
+  configurable à la main dans les réglages avancés.
+- **Worker.** Qwen 3.8 27B passe après les deux GPT-OSS et seul accepte jusqu’à trois images
+  (`engineChain(env, state, imageCount)`). Une tentative est bornée à 8 s (2 ms par jeton de
+  sortie au-delà) dans un budget total de 20 s, pour laisser Gemma répondre. Les limites Groq
+  lues dans les en-têtes `x-ratelimit-*` sont consignées avec l’usage (`limits`).
+- **Docs et confidentialité** : `03-UTILISATION.md` (les quatre services, PDF et images selon le
+  service), `04-RECETTES.md` (navigateur, Groq personnel), `05-DECISIONS.md` §104,
+  `web/public/confidentialite.html` (traitement local, clés personnelles).
+- **Tests** : `ai-chat.test.ts`, `ai-suggest.test.ts` (plafond Gemini, Gemini Flash),
+  `AiSettings.test.tsx`, `AiChat.test.tsx`, `App.ai.test.tsx` (« le raccourci de l’assistant
+  ouvre les réglages sur le choix du service »), `oauth-proxy/worker.test.mjs`,
+  `e2e/ai-chat.spec.ts` (résumé ciblé, une seule requête et suite cliquable).
+  `./scripts/check.sh` vert le 2026-12-01 avec **2 372 tests**, dont un échec attendu :
+  390 API · 1 662 front (+1 attendu) · 49 desktop · 60 scripts · 36 Worker · 11 relais ·
+  141 navigateur · 22 Electron.
+
 ## Aperçu 3MF des slicers (extension Production) — 2026-12-01, v0.98.1
 
 - Les 3MF de **Creality Print** (et Bambu Studio, Orca…) affichaient une zone 3D vide et « Fichier

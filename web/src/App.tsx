@@ -104,7 +104,7 @@ export default function App() {
   const [showProcedures, setShowProcedures] = usePersisted('worklogs-show-procedures', readPanel(false), writePanel);
   // GitHub (§101) : colonne du dépôt du projet choisi, masquée par défaut, desktop seulement.
   const [showGithub, setShowGithub] = usePersisted('worklogs-show-github', readPanel(false), writePanel);
-  const [showSettings, setShowSettings] = useState(false);
+  const [showSettings, setShowSettings] = useState<'general' | 'ai' | null>(null);
   const [showDocuments, setShowDocuments] = useState(false);
   const [showProjectFiles, setShowProjectFiles] = useState(false);
   const [showChat, setShowChat] = useState(false);
@@ -811,7 +811,12 @@ export default function App() {
     if (!dialog || dialog.open) return;
     try { dialog.showModal(); }
     catch { dialog.setAttribute('open', ''); }
+    if (showSettings === 'ai') dialog.querySelector<HTMLSelectElement>('#worklogs-ai-service')?.focus();
   }, [showSettings]);
+  const closeSettings = () => {
+    settingsRef.current?.close?.();
+    setShowSettings(null);
+  };
 
   // /api/state plafonne les tâches : celles qui manquent sont annoncées, pas devinées.
   const missingOpen = state ? Math.max(0, state.stats.tasks.todo + state.stats.tasks.doing - state.tasks.filter((task) => task.status !== 'done').length) : 0;
@@ -959,7 +964,7 @@ export default function App() {
         )}
         <AccountMenu
           status={google}
-          onSettings={() => setShowSettings(true)}
+          onSettings={() => setShowSettings('general')}
           onDocuments={() => setShowDocuments(true)}
           onProjectFiles={() => setShowProjectFiles(true)}
           onConnect={googleAction(api.connectGoogle)}
@@ -1198,19 +1203,19 @@ export default function App() {
           ref={settingsRef}
           onCancel={(event) => {
             event.preventDefault();
-            setShowSettings(false);
+            closeSettings();
             void refreshGoogle();
           }}
         >
           <div className="settings-dialog-heading">
             <h2>Paramètres</h2>
-            <button className="ghost" type="button" onClick={() => { setShowSettings(false); void refreshGoogle(); }}>
+            <button className="ghost" type="button" onClick={() => { closeSettings(); void refreshGoogle(); }}>
               Fermer
             </button>
           </div>
           <div className="settings-content">
             <Suspense fallback={loading}>
-              <GoogleDrive onRestored={reload} onOpen={openDriveEntry} onDocuments={() => { setShowSettings(false); setShowDocuments(true); }} />
+              <GoogleDrive onRestored={reload} onOpen={openDriveEntry} onDocuments={() => { closeSettings(); setShowDocuments(true); }} />
             </Suspense>
             <AiSettings projects={state?.projects ?? []} projectId={projectId || null} />
             {isPwa && <RelaySettings onChange={() => setSharedRevision((n) => n + 1)} />}
@@ -1301,6 +1306,7 @@ export default function App() {
         compact={phone}
         opener={chatOpener}
         onClose={() => setShowChat(false)}
+        onSettings={() => setShowSettings('ai')}
         onChanged={chatChanged}
         onTask={openChatTask}
         onAppliedTask={(id, title) => void openChatTask({ id, title })}

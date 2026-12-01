@@ -377,40 +377,39 @@ synchronisation habituelles.
 ## Assistance IA
 
 **Aucune clé, aucun compte, aucun abonnement n’est nécessaire.** Ouvre l’assistant ou
-une action ✨ IA. Le réglage par défaut passe par le Worker Cloudflare de WorkLogs : il
-essaie Groq, puis Gemini Flash-Lite et Flash, avec les clés gratuites gardées
-par le Worker, puis Gemma 4 26B chez Cloudflare : le suivant prend le relais quand un quota est
-atteint ou qu’un modèle ne répond pas. Il fonctionne aussi dans
-l’application desktop et les navigateurs sans modèle intégré. Le pied de l’assistant nomme le
-modèle qui a écrit la dernière réponse.
-Pour une demande manuelle de texte, WorkLogs préfère le modèle intégré si le navigateur
-l’a déjà prêt. **Préparer l’IA gratuite** propose de le télécharger sur ton clic.
+une action ✨ IA pour utiliser le réglage par défaut. Quand le modèle du navigateur est déjà
+prêt, WorkLogs le préfère pour les demandes manuelles de texte. Sinon, le service en ligne
+essaie GPT-OSS 120B, GPT-OSS 20B et Qwen 3.8 27B chez Groq, puis Gemini Flash-Lite et Flash,
+puis Gemma 4 chez Cloudflare. Le suivant prend le relais quand un quota est atteint ou qu’un
+modèle ne répond pas. Le pied de l’assistant indique le modèle qui a produit sa dernière réponse.
 
-**Paramètres → Assistance IA → Tester la connexion** vérifie le service configuré.
-Le plafond quotidien et les services personnalisés sont sous **Réglages avancés**.
-Les anciens réglages par défaut Gemini, OpenRouter et OVHcloud passent au Worker WorkLogs.
+**Paramètres → Assistance IA → Service IA** permet de choisir le service.
 
-**Paramètres → Assistance IA → Modèles et quotas** liste les modèles dans l’ordre d’essai.
-Pour chacun : les requêtes et jetons du jour, comptés par le Worker pour tous tes appareils,
-la limite connue, l’heure de remise à zéro et, s’il est écarté, le motif et l’heure de retour.
-Google ne publie ses limites gratuites que dans AI Studio : WorkLogs affiche celle que Google
-indique quand il refuse une demande. La liste se relit toutes les minutes et après chaque
-réponse.
-Le contexte de travail reste enregistré sur l’appareil. Un endpoint local (Ollama,
-LM Studio) peut aussi fonctionner sans clé.
+- **WorkLogs gratuit (sans clé)** utilise les quotas partagés du Worker WorkLogs.
+  **Modèles et quotas** affiche les requêtes et jetons du jour pour chaque modèle, les limites
+  connues, les dates de remise à zéro et les indisponibilités. La liste se relit chaque
+  minute et après chaque réponse du Worker.
+- **Groq (clé personnelle)** utilise les quotas de ton compte. Crée une clé gratuite
+  dans la console Groq avec un compte au palier Free, colle-la dans WorkLogs et teste la
+  connexion. GPT-OSS 120B et 20B répondent aux demandes de texte. Le palier gratuit publie
+  200 000 jetons et 1 000 requêtes par jour et par modèle, avec une limite de 8 000 jetons par minute.
+  [Limites de Groq](https://console.groq.com/docs/rate-limits).
+- **Gemini (clé personnelle)** présélectionne Gemini Flash-Lite. Crée ta clé dans
+  Google AI Studio, colle-la dans l’application et accepte l’envoi à Google avant le test.
+  Au palier gratuit, Google peut utiliser demandes et réponses pour améliorer ses
+  produits et les faire examiner. Évite les données sensibles et garde la facturation
+  désactivée pour rester au palier gratuit. **Modèle IA** propose aussi Gemini Flash,
+  plus à l’aise en conversation, avec le quota gratuit plus resserré de Google.
+- **Modèle du navigateur (sur cet appareil)** est proposé quand le navigateur sait
+  exécuter son modèle texte intégré. Clique sur **Préparer l’IA gratuite** si le modèle
+  reste à télécharger, puis teste la connexion. L’inférence se fait sur l’appareil.
 
-**Réglages avancés → Utiliser Gemini avec ma clé gratuite** règle l’endpoint Google et
-Gemini 3.5 Flash-Lite. Le lien **Créer une clé Gemini dans Google AI Studio** apparaît
-alors, avec le choix entre trois modèles Flash-Lite gratuits.
-
-**Si tu choisis Gemini dans les réglages avancés**, l’utilisation du palier gratuit n’est pas confidentielle.
-Google peut utiliser les requêtes et réponses pour améliorer ses produits et les faire examiner.
-N’y envoie aucune donnée personnelle, confidentielle ou sensible. Les quotas et conditions
-peuvent changer ; n’active pas la facturation si tu veux éviter tout coût. WorkLogs demande
-un consentement explicite avant le premier envoi à Google. La clé, même stockée localement,
-est utilisée directement par le navigateur et peut être visible côté client ; Google déconseille
-cette méthode en production. Pour un usage personnel, restreins la clé à l’API et aux sites
-autorisés dans Google Cloud lorsque c’est possible.
+**Tester la connexion** envoie un court message de diagnostic au service sélectionné.
+Une clé personnelle est enregistrée dans le stockage de cet appareil. Sur la version web,
+elle reste accessible dans le navigateur, qui l’envoie directement au fournisseur. Les
+**Réglages avancés** permettent de choisir un service personnalisé et d’ajuster le plafond
+quotidien de WorkLogs pour les services en ligne. Le fournisseur applique aussi ses propres
+limites. Les anciens réglages par défaut Gemini, OpenRouter et OVHcloud passent au Worker WorkLogs.
 
 Tu peux aussi renseigner **Mon contexte de travail** et le **Contexte IA du projet** pour
 indiquer l’objectif, les contraintes et le vocabulaire utile. Chaque fiche reste sur cet
@@ -494,6 +493,7 @@ créées en **À faire**.
 ### L’assistant
 
 **Assistant**, dans l’en-tête (sur téléphone, dans le bandeau du projet), ouvre le chat.
+Le bouton **Réglages IA** du panneau ouvre directement le choix du service.
 **Nouvelle conversation** garde la précédente. La liste permet de changer de conversation.
 Sur téléphone, ouvre-la avec **Conversations**. Un indicateur animé signale les demandes
 en cours. L’assistant affiche les étapes qu’il effectue, comme la recherche dans le journal,
@@ -563,25 +563,30 @@ Le service externe reçoit la demande, les derniers échanges de la conversation
 projet et ses repères, les catégories et des résumés des tâches, des entrées et de leurs liens.
 Quand une demande en a besoin, l’assistant peut consulter le texte d’entrées locales et les noms du partage.
 Pour les documents Google associés, le fournisseur reçoit les titres et les dates.
-WorkLogs extrait sur l’appareil le texte des fichiers Word, Excel et texte. Avec le réglage
-par défaut, une image jointe est analysée par Gemini chez Google, ou par Gemma 4 chez
-Cloudflare quand le quota de Google est atteint. Le PDF joint est envoyé au convertisseur du Worker
-WorkLogs chez Cloudflare au clic sur **Envoyer**. Seul l’extrait de texte accompagne la
-demande au modèle. Un PDF sans texte extractible reste joint, marqué **Non lu**.
+WorkLogs extrait sur l’appareil le texte des fichiers Word, Excel et texte. Avec le service
+WorkLogs, les demandes avec une à trois images passent directement à Qwen 3.8 27B chez Groq
+s’il est disponible, puis aux modèles compatibles en secours. Au clic sur **Envoyer**,
+le Worker WorkLogs chez Cloudflare extrait le texte des PDF avant de le transmettre au modèle.
+Un PDF sans texte extractible reste joint, marqué **Non lu**. Avec une clé Groq
+personnelle ou le modèle du navigateur, joins un extrait texte pour faire lire un PDF ou une image.
 La mention **Extrait** indique un contenu abrégé. Les autres pièces
 restent dans la conversation : le fournisseur reçoit leur nom et leur type, jamais leurs
 octets. Les pièces récentes peuvent aussi servir aux réponses suivantes de la conversation.
 
-Un message comporte jusqu’à quatre étapes IA selon les lectures nécessaires. La phase en
-cours s’affiche pendant la demande. Déplie **Étapes de l’assistant** dans la réponse pour
+Pour résumer la note ouverte ou une note désignée par son titre exact entre guillemets,
+WorkLogs lit son texte sur l’appareil avant le premier appel au modèle. Une demande ciblée
+peut ainsi tenir en un seul appel. Un message
+comporte jusqu’à quatre étapes IA selon les lectures nécessaires. La phase en cours
+s’affiche pendant la demande. Déplie **Étapes de l’assistant** dans la réponse pour
 retrouver les recherches, les lectures et les vérifications. Le plafond
 quotidien s’applique aux conversations en parallèle. Si le service est indisponible ou que
 le plafond est atteint, l’assistant affiche les résultats de recherche qu’il a pu obtenir.
 
 ### Gratuité et plafond quotidien
 
-Groq passe avant Gemini, gratuitement et sans carte. Ses limites se lisent dans sa console ;
-**Modèles et quotas** les affiche dès qu’un refus les cite.
+Groq passe avant Gemini, gratuitement et sans carte. **Modèles et quotas** affiche les limites
+que Groq indique dans les en-têtes de ses réponses réussies ou dans ses refus de quota.
+Tu peux aussi consulter les limites dans la console Groq.
 
 Gemini Flash et Flash-Lite utilisent le **palier gratuit** de l’API Gemini, avec une clé
 créée sans carte bancaire dans Google AI Studio. Ses quotas sont propres au projet Google,
@@ -597,14 +602,15 @@ en sortie. [Quota de Cloudflare Workers AI](https://developers.cloudflare.com/wo
 Quand tous les quotas sont atteints, l’assistant donne l’heure de retour et affiche les
 résultats locaux.
 
-Les demandes traitées par l’IA intégrée au navigateur ne comptent pas dans le plafond.
+Le mode **Modèle du navigateur** fonctionne sans plafond quotidien de requêtes.
 Les services personnalisés choisis dans les réglages avancés ont leurs propres conditions.
 
 Le compteur de WorkLogs apparaît dans les Paramètres et au pied de l’assistant. Le plafond
 par défaut est de **150 requêtes par jour** et de 1 500 000 jetons avec le service gratuit
-WorkLogs. Pour un service personnalisé, le plafond par défaut reste de 50 requêtes par jour.
-Un plafond déjà choisi reste en place. Tu peux régler le nombre de requêtes de 10 à 5 000
-sous **Réglages avancés**. Le plafond de jetons suit à raison de 10 000 jetons par requête.
+WorkLogs. Le plafond de WorkLogs est de **1 000 requêtes par jour** avec une clé personnelle
+Groq ou Gemini, et de 50 avec un autre service externe. Un plafond déjà choisi reste en place. Tu peux régler
+le nombre de requêtes de 10 à 5 000 sous **Réglages avancés**. Le plafond de jetons suit à raison
+de 10 000 jetons par requête.
 Le compteur local repart à minuit heure du Pacifique.
 
 Le service externe peut atteindre sa limite avant le plafond affiché par WorkLogs.

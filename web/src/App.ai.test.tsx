@@ -1165,3 +1165,17 @@ describe('suivi IA des entrées et tâches', () => {
     expect(screen.getByLabelText('Contenu en Markdown')).toHaveValue('Dernière avancée non enregistrée.');
   }, 20_000);
 });
+
+test('le raccourci de l’assistant ouvre les réglages sur le choix du service', async () => {
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Ouvrir l’assistant IA' }));
+  const chat = await screen.findByRole('dialog', { name: 'Assistant IA' });
+  const draft = within(chat).getByRole('textbox', { name: 'Message pour l’assistant' });
+  fireEvent.change(draft, { target: { value: 'Ma demande en cours' } });
+  fireEvent.click(within(chat).getByRole('button', { name: 'Réglages IA' }));
+  const settings = await screen.findByRole('dialog', { name: 'Paramètres' });
+  expect(within(settings).getByLabelText('Service IA')).toHaveFocus();
+  fireEvent.click(within(settings).getByRole('button', { name: 'Fermer' }));
+  expect(screen.queryByRole('dialog', { name: 'Paramètres' })).not.toBeInTheDocument();
+  expect(draft).toHaveValue('Ma demande en cours');
+});

@@ -261,7 +261,9 @@
   <h3>1.4 Assistance IA (facultative)</h3>
   <p>
     Les demandes manuelles de texte peuvent être traitées sur votre appareil si le modèle
-    intégré au navigateur est prêt. Le service par défaut passe par le Worker WorkLogs chez
+    intégré au navigateur est prêt. Vous pouvez choisir explicitement ce modèle dans les
+    paramètres : il garde les demandes IA sur l’appareil et les PDF joints restent non lus.
+    Le service par défaut passe par le Worker WorkLogs chez
     Cloudflare, qui transmet la demande, avec les clés du Worker, à Groq (États-Unis), puis à
     Gemini (API Gemini de Google, palier gratuit), puis à Gemma 4 dans Workers AI chez Cloudflare : chacun ne reçoit la
     demande que si les précédents ont atteint leur quota ou ne répondent pas. Le Worker compte les requêtes et jetons de chaque modèle pour afficher
@@ -278,8 +280,9 @@
     <a href="https://groq.com/privacy-policy" rel="noreferrer">Confidentialité chez Groq</a>.
     <a href="https://developers.cloudflare.com/workers-ai/platform/data-usage/" rel="noreferrer">Traitement des données par Cloudflare Workers AI</a>.
     Les suivis IA que vous activez peuvent aussi transmettre du texte enregistré après une
-    modification. Si vous configurez un autre service, la clé éventuelle est conservée sur
-    cet appareil et utilisée par le navigateur. Les règles de ce service s’appliquent.
+    modification. Avec une clé personnelle Groq ou Google, les demandes sont envoyées
+    directement au fournisseur choisi. Si vous configurez un autre service, la clé éventuelle est conservée sur
+    cet appareil et utilisée par le navigateur. Les règles de chaque fournisseur s’appliquent.
     Pour Gemini, WorkLogs demande un consentement distinct avant tout envoi. Vous pouvez
     le retirer dans les paramètres.
   </p>
@@ -440,7 +443,9 @@
       locally; on desktop they are encrypted with the OS keychain. The PWA sends its refresh
       token over HTTPS to a Cloudflare Worker token relay that does not store or log tokens.
       Google Drive files remain in your Google account. AI features need no key or
-      account. Manual text requests can use the browser’s built-in model when ready.
+      account. Manual text requests can use the browser’s built-in model when ready. You can
+      select that model to keep AI requests on this device. Personal Groq or Google
+      keys send requests directly to the chosen provider.
       The default online service goes through WorkLogs’ Cloudflare Worker: Groq, then Gemini (Gemini API free tier, where
       Google may use prompts and responses to improve its products), then Gemma 4 on Cloudflare,
       each one only when the previous ones are out of quota or unavailable. The Worker converts attached PDFs at send time

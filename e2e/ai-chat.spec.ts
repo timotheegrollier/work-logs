@@ -1232,3 +1232,36 @@ test('un lien GitHub privé est lu localement avant la réponse de l’assistant
   expect(prompts[0]).toContain(excerpt);
   await expect(chat.getByText(/Lien non consulté/)).toHaveCount(0);
 });
+
+test('un résumé de la note ouverte reçoit son texte au premier appel et propose une suite cliquable', async ({ page, request }) => {
+  const project = await post(request, '/api/projects', { name: 'Atelier résumé ciblé' });
+  try {
+    const note = await post(request, '/api/entries', {
+      title: 'Relevés de la vanne', project_id: project.id,
+      content_md: 'Mesure au démarrage : 2,5 bars.\n\n- [ ] Commander le joint V12.',
+    });
+    await post(request, '/api/tasks', { title: 'Ranger la comptabilité', project_id: project.id });
+    await configure(page, project.id, note.id);
+    const prompts = await stubAssistant(page, {
+      reply: 'Dans « Relevés de la vanne », la pression mesurée est de **2,5 bars**. Il reste à commander le joint V12.',
+      suggestions: ['Prépare le remplacement du joint V12'],
+    }, { reply: 'Commence par vérifier la référence du joint.' });
+    await page.goto('/');
+    await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
+    await messageField(page).fill('Résume la note ouverte.');
+    await messageField(page).press('Enter');
+
+    const chat = assistant(page);
+    await expect(chat.getByText('2,5 bars', { exact: true })).toBeVisible();
+    await expect(chat.getByRole('button', { name: 'Ouvrir le document Relevés de la vanne', exact: true })).toBeVisible();
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('Commander le joint V12.');
+    expect(prompts[0]).not.toContain('Ranger la comptabilité');
+    await chat.getByRole('button', { name: 'Prépare le remplacement du joint V12', exact: true }).click();
+    await expect(chat.getByText('Commence par vérifier la référence du joint.', { exact: true })).toBeVisible();
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('la pression mesurée est de');
+  } finally {
+    await cleanProject(page, request, project.id);
+  }
+});

@@ -4,7 +4,7 @@ import { aiUsageLabel } from '../ai-budget';
 import { AI_USED_EVENT, aiModelName } from '../ai-status';
 import { applyChatProposal, askAssistant, chatStarters, MAX_CHAT_MESSAGE, type ChatHistoryItem, type ChatProposal, type ChatQuestion, type ChatStarter } from '../ai-chat';
 import { chatAttachmentBytes, createChatLink, MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_BYTES, readChatAttachment, type ChatAttachment } from '../ai-chat-attachments';
-import { AiCancelled, aiDailyDefault, readAiSettings, truncate } from '../ai-suggest';
+import { AiCancelled, aiDailyDefault, isLocalOnlyAi, readAiSettings, truncate } from '../ai-suggest';
 import { COLUMNS, type Task } from '../lib';
 import { renderChatReply } from '../markdown';
 import { readChatConversations, writeChatConversations, type ChatProposalItem, type ChatSession, type ChatTurn } from '../store/chat-conversations';
@@ -44,6 +44,7 @@ const CHAT_ICONS = {
   sparkle: 'M12 2.5 14.6 9.4 21.5 12l-6.9 2.6-2.6 6.9-2.6-6.9L2.5 12l6.9-2.6L12 2.5Z',
   history: 'M3.5 5.5h17v13h-17zM9 5.5v13',
   close: 'm6 6 12 12M18 6 6 18',
+  settings: 'M4 6h16M4 12h16M4 18h16M8 3.5v5M15 9.5v5M10 15.5v5',
   add: 'M12 5v14M5 12h14',
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2',
   list: 'm3 6 1 1 2-2m-3 7 1 1 2-2m-3 7 1 1 2-2M10 6h10m-10 6h10m-10 6h7',
@@ -80,7 +81,7 @@ interface ChatNavigation {
 }
 
 /** Monté avec l'application pour laisser les conversations travailler quand le dialogue est fermé. */
-export function AiChat({ open, projectId, projectName, tasks, categoryId, openTitle, openEntryId, compact, opener, onClose, onChanged, ...navigation }: {
+export function AiChat({ open, projectId, projectName, tasks, categoryId, openTitle, openEntryId, compact, opener, onClose, onSettings, onChanged, ...navigation }: {
   open: boolean;
   projectId: string;
   /** Nourrissent les demandes suggérées, tirées sur l’appareil : rien ne part au modèle. */
@@ -92,6 +93,7 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
   compact: boolean;
   opener: { current: HTMLElement | null };
   onClose: () => void;
+  onSettings?: () => void;
   onChanged: (proposals: ChatProposal[]) => void | Promise<void>;
 } & ChatNavigation) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -129,6 +131,8 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
   const needsStarters = open && historyLoaded && active.turns.length === 0;
   const mobileSidebar = compact && showSidebar;
   const inProgress = sessions.filter(conversationActivity).length;
+  const aiSettings = readAiSettings();
+  const localAi = isLocalOnlyAi(aiSettings);
   const latestOnChanged = useRef(onChanged);
   latestOnChanged.current = onChanged;
   const shuffleStarters = () => {
@@ -456,6 +460,9 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
               setShowSidebar(!mobileSidebar);
             }}><ChatIcon name="history" />{mobileSidebar ? 'Revenir au chat' : 'Conversations'}</button>
           )}
+          {onSettings && <button className="ghost" type="button" aria-label="Réglages IA" title="Réglages IA" onClick={onSettings}>
+            <ChatIcon name="settings" />
+          </button>}
           <button className="ghost ai-chat-close" type="button" aria-label="Fermer l’assistant" title="Fermer l’assistant (Échap)" ref={closeRef} onClick={close}>
             <ChatIcon name="close" />
           </button>
@@ -492,8 +499,8 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
             })}
           </ul>
           <p className="ai-chat-usage ai-hint">
-            {aiUsageLabel(aiDailyDefault(readAiSettings()))}
-            {lastModel && ` · Dernier modèle utilisé : ${aiModelName(lastModel)}`}
+            {localAi ? 'IA sur cet appareil · sans quota quotidien' : aiUsageLabel(aiDailyDefault(aiSettings))}
+            {!localAi && lastModel && ` · Dernier modèle utilisé : ${aiModelName(lastModel)}`}
           </p>
         </nav>
 

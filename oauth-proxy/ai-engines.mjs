@@ -3,8 +3,9 @@
 // Ordre (§100) : Groq, puis Gemini Flash-Lite et Flash, chacun avec la clé gratuite du
 // propriétaire gardée en secret du Worker (`GROQ_API_KEY`, `GEMINI_API_KEY`) ; un fournisseur
 // sans clé est sauté. Gemma 4 sur Workers AI répond en
-// dernier. Aucun ne publie ses limites gratuites par une API : le Worker compte lui-même
-// l'usage, pour tous les appareils, et retient les limites citées dans les refus. Sans dépendance : la classe Durable Object n'étend pas `cloudflare:workers`, pour que
+// dernier. Le Worker compte lui-même l'usage, pour tous les appareils, et retient les limites
+// des réponses Groq ainsi que celles citées dans les refus. Sans dépendance :
+// la classe Durable Object n'étend pas `cloudflare:workers`, pour que
 // `node --test` la charge telle quelle.
 
 export const GEMMA_MODEL = '@cf/google/gemma-4-26b-a4b-it';
@@ -15,22 +16,19 @@ export const PROVIDERS = {
   google: { name: 'Google', product: 'Gemini', secret: 'GEMINI_API_KEY', url: `${GEMINI_BASE}/openai/chat/completions` },
 };
 const PROVIDER_IDS = new Set([...Object.keys(PROVIDERS), 'cloudflare']);
-/**
- * Modèles fixes de Groq, essayés avant Gemini. `effort` : modèle qui raisonne et
- * accepte `reasoning_effort` (les autres le refusent). Groq compte le quota par modèle :
- * GPT-OSS 20B ajoute son propre lot de requêtes et de jetons du jour (Llama 3.3 70B, retiré le
- * 2026-08-16, répondait 404).
- * shortcut: liste écrite à la main ; un modèle retiré répond 404 et reste écarté 6 h, à remplacer ici.
- */
+const QWEN_MODEL = 'qwen/qwen3.8-27b';
+/** Chaque modèle Groq a son quota. Seul Qwen accepte les images, jusqu'à trois par requête. */
 export const FIXED_ENGINES = [
-  { id: 'openai/gpt-oss-120b', provider: 'groq', label: 'GPT-OSS 120B (Groq)', effort: true },
-  { id: 'openai/gpt-oss-20b', provider: 'groq', label: 'GPT-OSS 20B (Groq)', effort: true },
+  { id: 'openai/gpt-oss-120b', provider: 'groq', label: 'GPT-OSS 120B (Groq)' },
+  { id: 'openai/gpt-oss-20b', provider: 'groq', label: 'GPT-OSS 20B (Groq)' },
+  { id: QWEN_MODEL, provider: 'groq', label: 'Qwen 3.8 27B (Groq)', maxImages: 3 },
 ];
 /**
  * Temps laissé aux modèles à clé avant Gemma : l'app abandonne à 30 s, Gemma répond en
- * quelques secondes. Chaque essai a au plus ce qui reste.
+ * quelques secondes. Une tentative est plus courte quand un modèle de secours est prêt.
  */
 export const CHAIN_BUDGET_MS = 20_000;
+export const ENGINE_ATTEMPT_MS = 8_000;
 /** Sans liste de modèles encore lue : les alias de Google suivent ses nouvelles versions. */
 export const DEFAULT_GEMINI_CHAIN = ['gemini-flash-lite-latest', 'gemini-flash-latest'];
 const CATALOG_MAX_AGE = 6 * 3600_000;
@@ -154,6 +152,9 @@ export function applyEvent(state, event, now) {
     entry.minute.push(now);
     entry.last_used_at = now;
     if (typeof event.resolved === 'string' && event.resolved) entry.resolved = event.resolved;
+    for (const [kind, value] of Object.entries(event.limits ?? {})) {
+      entry.limits[kind] = { value, learned_at: now };
+    }
     if ((entry.blocked_until ?? 0) <= now) delete entry.blocked_reason;
     entry.failures = 0;
   } else if (event.type === 'blocked') {
@@ -215,12 +216,14 @@ export function geminiChain(state) {
 }
 
 /** Modèles à clé dans l'ordre d'essai : Groq (clé posée), puis Gemini. */
-export function engineChain(env, state) {
+export function engineChain(env, state, imageCount = 0) {
   const known = new Map((state?.catalog?.models ?? []).map((m) => [m.id, m]));
   return [
-    ...FIXED_ENGINES.filter(({ provider }) => env[PROVIDERS[provider].secret]).map((engine) => ({ version: null, ...engine })),
+    ...FIXED_ENGINES.filter(({ provider, maxImages }) =>
+      env[PROVIDERS[provider].secret] && imageCount <= (maxImages ?? 0)
+    ).map(({ maxImages: _maxImages, ...engine }) => ({ version: null, ...engine })),
     ...(env.GEMINI_API_KEY ? geminiChain(state) : []).map((id) => ({
-      id, provider: 'google', label: known.get(id)?.label ?? id, version: known.get(id)?.version ?? null, effort: true,
+      id, provider: 'google', label: known.get(id)?.label ?? id, version: known.get(id)?.version ?? null,
     })),
   ];
 }
@@ -246,7 +249,7 @@ const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() 
 /** Vue publique de `/ai/status` : modèles dans l'ordre d'essai, usage du jour, limites connues. */
 export function statusView(env, state, now) {
   const engines = [
-    ...engineChain(env, state).map(({ effort: _effort, ...engine }) => engine),
+    ...engineChain(env, state),
     { id: GEMMA_MODEL, provider: 'cloudflare', label: 'Gemma 4 26B (Cloudflare Workers AI)', version: null },
   ];
   return {
@@ -283,6 +286,16 @@ export function statusView(env, state, now) {
   };
 }
 
+/** Les deux en-têtes Groq documentés décrivent respectivement les requêtes/jour et les jetons/minute. */
+function groqLimits(headers) {
+  const limits = {};
+  const requests = Number(headers.get('x-ratelimit-limit-requests'));
+  const tokens = Number(headers.get('x-ratelimit-limit-tokens'));
+  if (Number.isSafeInteger(requests) && requests > 0) limits.requests_per_day = requests;
+  if (Number.isSafeInteger(tokens) && tokens > 0) limits.tokens_per_minute = tokens;
+  return limits;
+}
+
 /**
  * Un essai d'un modèle à clé (API compatible OpenAI). Rend `{ result }` sur une réponse 200,
  * `{ block }` (motif et échéance pendant laquelle ce modèle n'est plus essayé) ou `{ skip }` :
@@ -292,7 +305,13 @@ export function statusView(env, state, now) {
 export async function askEngine(engine, params, key, now, timeoutMs = CHAIN_BUDGET_MS) {
   const { name, product, url } = PROVIDERS[engine.provider];
   const google = engine.provider === 'google';
+  const qwen = engine.id === QWEN_MODEL;
+  // Groq refuse « minimal ». GPT-OSS accepte « low », Qwen peut couper sa réflexion.
+  const defaultEffort = !params.reasoning_effort || (!google && params.reasoning_effort === 'minimal');
+  const effort = defaultEffort ? (qwen ? 'none' : 'low') : params.reasoning_effort;
+  const signal = AbortSignal.timeout(timeoutMs);
   let response;
+  let body;
   try {
     response = await fetch(url, {
       method: 'POST',
@@ -301,23 +320,25 @@ export async function askEngine(engine, params, key, now, timeoutMs = CHAIN_BUDG
         model: engine.id,
         messages: params.messages,
         max_tokens: params.max_completion_tokens,
-        // GPT-OSS refuse « minimal » (400) : sans ce repli, chaque demande légère sautait Groq.
-        ...(engine.effort && { reasoning_effort: !google && params.reasoning_effort === 'minimal' ? 'low' : params.reasoning_effort ?? 'low' }),
+        reasoning_effort: effort,
+        ...(qwen && effort !== 'none' && { reasoning_format: 'hidden' }),
         ...(params.response_format && { response_format: params.response_format }),
       }),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal,
     });
+    body = await response.json().catch(() => null);
+    // Le flux peut se couper après les en-têtes. Son AbortError cache alors la cause du délai.
+    signal.throwIfAborted();
   } catch (error) {
     // Trop lent : 5 min, puis 10, 20… pour qu'une seule demande paie l'attente de temps en temps.
-    if (error?.name === 'TimeoutError') return { block: { backoff: SLOW_BACKOFF, reason: `${name} trop lent (plus de ${Math.round(timeoutMs / 1000)} s)` } };
+    if (signal.aborted || error?.name === 'TimeoutError') return { block: { backoff: SLOW_BACKOFF, reason: `${name} trop lent (plus de ${Math.round(timeoutMs / 1000)} s)` } };
     return { block: { backoff: DOWN_BACKOFF, reason: `${name} injoignable` } };
   }
-  const body = await response.json().catch(() => null);
   const error = (Array.isArray(body) ? body[0] : body)?.error;
   // Code HTTP et statut du fournisseur (« 503 UNAVAILABLE ») : affichés tels quels dans les quotas.
   const status = String(error?.status ?? '').match(/^[A-Z_]{1,40}$/)?.[0];
   const code = `${response.status}${status ? ` ${status}` : ''}`;
-  if (response.ok) return { result: body };
+  if (response.ok) return { result: body, ...(!google && { limits: groqLimits(response.headers) }) };
   if (response.status === 429) {
     if (!google) {
       const refusal = rateRefusal(response.headers, body);

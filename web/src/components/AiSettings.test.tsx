@@ -4,7 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { AiSettings } from './AiSettings';
 import { pacificDay } from '../ai-budget';
 import { readProjectAiBrief, saveProjectAiBrief } from '../ai-context';
-import { DEFAULT_AI_ENDPOINT, DEFAULT_AI_MODEL, GEMINI_AI_ENDPOINT, GEMINI_DEFAULT_MODEL, saveAiSettings, saveGoogleAiConsent } from '../ai-suggest';
+import {
+  BROWSER_AI_ENDPOINT, DEFAULT_AI_ENDPOINT, DEFAULT_AI_MODEL, GEMINI_AI_ENDPOINT, GEMINI_DEFAULT_MODEL,
+  GROQ_AI_ENDPOINT, GROQ_DEFAULT_MODEL, saveAiSettings, saveGoogleAiConsent,
+} from '../ai-suggest';
 
 beforeEach(() => {
   localStorage.clear();
@@ -32,6 +35,7 @@ describe('réglages IA', () => {
     expect(advanced).not.toHaveAttribute('open');
     expect(screen.queryByLabelText('Clé IA')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Tester la connexion' })).toBeVisible();
+    expect(screen.getByLabelText('Service IA')).toHaveValue(DEFAULT_AI_ENDPOINT);
     expect(screen.getByText('IA gratuite sans clé.')).toBeVisible();
     expect(screen.getByText(/Groq, puis Gemini chez Google/)).toHaveTextContent('puis Gemma 4 chez Cloudflare');
     expect(screen.getByRole('region', { name: 'Modèles et quotas de l’IA' })).toHaveTextContent('Lecture des quotas…');
@@ -84,7 +88,7 @@ describe('réglages IA', () => {
     const select = screen.getByLabelText('Modèle IA');
     expect(select).toHaveValue(GEMINI_DEFAULT_MODEL);
     const options = [...(select as HTMLSelectElement).options].map((option) => option.value);
-    expect(options).toEqual(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'personnalise']);
+    expect(options).toEqual(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-flash-latest', 'personnalise']);
     fireEvent.change(select, { target: { value: 'gemini-3.1-flash-lite' } });
     expect(localStorage.getItem('worklogs-ai-model')).toBe('gemini-3.1-flash-lite');
   });
@@ -104,22 +108,75 @@ describe('réglages IA', () => {
     expect(screen.getByRole('link', { name: 'Créer une clé Gemini dans Google AI Studio' })).toHaveAttribute('href', 'https://aistudio.google.com/app/apikey');
   });
 
-  test('« Utiliser Gemini » bascule en un clic, sans reprendre la clé d’un autre service', async () => {
+  test('choisir Gemini expose sa clé et son modèle sans reprendre les identifiants précédents', async () => {
     const user = userEvent.setup();
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     configureExternal('https://openrouter.ai/api/v1', 'openrouter/free', 'sk-or-cle-test');
     localStorage.setItem('worklogs-ai-provider-v2', '1');
     render(<AiSettings />);
-    await user.click(screen.getByText('Réglages avancés'));
-    await user.click(screen.getByRole('button', { name: 'Utiliser Gemini avec ma clé gratuite' }));
+    await user.selectOptions(screen.getByLabelText('Service IA'), GEMINI_AI_ENDPOINT);
     expect(screen.getByLabelText('Endpoint IA')).toHaveValue(GEMINI_AI_ENDPOINT);
+    expect(screen.getByLabelText('Endpoint IA')).not.toBeVisible();
     expect(screen.getByLabelText('Modèle IA')).toHaveValue(GEMINI_DEFAULT_MODEL);
     expect(screen.getByLabelText('Clé IA')).toHaveValue('');
     expect(screen.getByRole('link', { name: 'Créer une clé Gemini dans Google AI Studio' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Utiliser Gemini avec ma clé gratuite' })).not.toBeInTheDocument();
     expect(localStorage.getItem('worklogs-ai-endpoint')).toBe(GEMINI_AI_ENDPOINT);
     expect(localStorage.getItem('worklogs-ai-key')).toBe('');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test('configurer Groq choisit le modèle gratuit et teste uniquement avec la clé collée', async () => {
+    const user = userEvent.setup();
+    const fetch = vi.fn(async () => okResponse('OK'));
+    vi.stubGlobal('fetch', fetch);
+    configureExternal(GEMINI_AI_ENDPOINT, GEMINI_DEFAULT_MODEL, 'AIza-cle-gemini');
+    render(<AiSettings />);
+    await user.selectOptions(screen.getByLabelText('Service IA'), GROQ_AI_ENDPOINT);
+    expect(screen.getByLabelText('Clé IA')).toHaveValue('');
+    expect(screen.getByLabelText('Clé IA')).toBeVisible();
+    expect(screen.getByLabelText('Modèle IA')).toHaveValue(GROQ_DEFAULT_MODEL);
+    expect(screen.getByRole('link', { name: /Créer une clé gratuite/ })).toHaveAttribute('href', 'https://console.groq.com/keys');
+    expect(screen.getByText(/200\s000 jetons et 1\s000 requêtes/)).toBeVisible();
+    expect(screen.queryByText(/ne peut pas garantir la gratuité/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Colle la clé API');
+    expect(fetch).not.toHaveBeenCalled();
+
+    await user.selectOptions(screen.getByLabelText('Modèle IA'), 'openai/gpt-oss-20b');
+    await user.type(screen.getByLabelText('Clé IA'), 'gsk_cle-test');
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }));
+    expect(await screen.findByText(/Connexion vérifiée/)).toBeVisible();
+    const [url, options] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(GROQ_AI_ENDPOINT + '/chat/completions');
+    expect(new Headers(options.headers).get('authorization')).toBe('Bearer gsk_cle-test');
+    expect(JSON.parse(options.body as string).model).toBe('openai/gpt-oss-20b');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('worklogs-ai-key')).toBe('gsk_cle-test');
+  });
+
+  test('le navigateur peut préparer puis tester son modèle sans envoyer de demande au cloud', async () => {
+    const user = userEvent.setup();
+    const fetch = vi.fn();
+    const prompt = vi.fn(async () => 'OK');
+    let ready = false;
+    vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('LanguageModel', {
+      availability: async () => ready ? 'available' : 'downloadable',
+      create: async () => {
+        ready = true;
+        return { prompt };
+      },
+    });
+    render(<AiSettings />);
+    await screen.findByRole('option', { name: /Modèle du navigateur/ });
+    await user.selectOptions(screen.getByLabelText('Service IA'), BROWSER_AI_ENDPOINT);
+    expect(prompt).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Préparer l’IA gratuite' }));
+    expect(await screen.findByText('✓ IA intégrée prête.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Tester la connexion' }));
+    expect(await screen.findByText(/Connexion vérifiée/)).toBeVisible();
+    expect(prompt).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -131,6 +188,8 @@ describe('réglages IA', () => {
     expect(screen.getByLabelText('Modèle IA')).toHaveValue(GEMINI_DEFAULT_MODEL);
     await user.selectOptions(screen.getByLabelText('Modèle IA'), 'gemini-3.1-flash-lite');
     expect(localStorage.getItem('worklogs-ai-model')).toBe('gemini-3.1-flash-lite');
+    await user.selectOptions(screen.getByLabelText('Modèle IA'), 'gemini-flash-latest');
+    expect(localStorage.getItem('worklogs-ai-model')).toBe('gemini-flash-latest');
   });
 
   test('la consommation du jour s’affiche et le plafond quotidien reste borné', async () => {

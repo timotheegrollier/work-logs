@@ -66,7 +66,7 @@ export function createApp({ db, uploadDir, staticDir = null, google = null, auto
   app.use(cors());
   app.use(express.json({ limit: '5mb' }));
   // Synchro Drive : toute écriture réussie relance un passage (regroupé par le moteur).
-  // Le dossier partagé n'y entre pas : ses données restent sur cet ordinateur.
+  // Le dossier partagé et l'IA locale ne changent pas les données synchronisées.
   app.use((req, res, next) => {
     if (req.method !== 'GET' && req.path.startsWith('/api/')
       && !/^\/api\/(?:google\/(?:sync|status|connect|disconnect|configure|use-builtin|backup)|shared\/)/.test(req.path)) {

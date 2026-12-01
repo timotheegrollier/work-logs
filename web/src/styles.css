@@ -4793,6 +4793,18 @@ div.google-preserved {
 .ai-settings input {
   width: 100%;
 }
+.ai-settings select {
+  max-width: 100%;
+  min-width: 0;
+}
+.ai-settings .ai-consent {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+.ai-settings .ai-consent input {
+  width: auto;
+}
 .ai-settings textarea {
   width: 100%;
   min-height: calc(3lh + 14px);

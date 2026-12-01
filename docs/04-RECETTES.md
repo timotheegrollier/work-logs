@@ -316,7 +316,8 @@ répondent au besoin exposé dans chaque exemple.
 | Clé `GROQ_API_KEY` absente | Le fournisseur est sauté ; **Modèles et quotas** affiche « Pas encore activé sur le Worker WorkLogs, faute de clé : … ». |
 | Clé `GEMINI_API_KEY` absente ou refusée | Gemma 4 répond ; **Modèles et quotas** l’indique (« pas encore activé » ou « clé Gemini refusée »). |
 | Assistant avec un PDF | Au clic Envoyer, `/ai/pdf` sur le même Worker reçoit le PDF et le modèle reçoit seulement l’extrait. Si la conversion échoue, la pièce reste jointe et marquée non lue. |
-| Endpoint local (Ollama) sans clé | La requête part vers `127.0.0.1` sans en-tête `Authorization` ; aucune dépense. |
+| Service IA → Modèle du navigateur | Préparer le modèle si nécessaire, tester et répondre hors ligne. Si le modèle est indisponible, aucune requête de secours ne part vers WorkLogs. |
+| Service IA → Groq (clé personnelle) | Coller une clé Free et tester. Vérifier la requête directe à Groq, le modèle et le message si le quota personnel est atteint. |
 | Quota Gemini gratuit épuisé (429) | La limite Google s’affiche ; aucun modèle payant n’est essayé en secours. |
 | Consentement Google retiré | Le test et les gestes IA n’envoient aucune requête Google. |
 | Ancien réglage Gemini, OpenRouter ou OVHcloud par défaut | L’endpoint devient celui du Worker WorkLogs, le profil reste présent et l’ancienne clé n’est pas utilisée. |
