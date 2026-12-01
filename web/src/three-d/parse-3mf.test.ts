@@ -64,6 +64,27 @@ describe('3MF', () => {
     expect(triangleCount(mesh)).toBe(2);
   });
 
+  test('extension Production (Creality Print, Bambu Studio) : maillages dans une autre partie, identifiants propres à chaque partie', async () => {
+    const PRODUCTION = 'http://schemas.microsoft.com/3dmanufacturing/production/2015/06';
+    // L'objet 1 de la partie principale renvoie à l'objet 1 d'une autre partie : même identifiant, objets distincts.
+    const main = `<model unit="millimeter" xmlns="${CORE}" xmlns:p="${PRODUCTION}" requiredextensions="p"><resources>`
+      + `<object id="1" type="model"><components><component p:path="/3D/Objects/object_1.model" objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 0"/></components></object>`
+      + `</resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 150 150 14.2"/></build></model>`;
+    const part = `<model unit="millimeter" xmlns="${CORE}"><resources><object id="1" type="model">${MESH}</object></resources></model>`;
+    const zip = makeZip([
+      { name: '3D/3dmodel.model', data: new TextEncoder().encode(main) },
+      { name: '3D/Objects/object_1.model', data: new TextEncoder().encode(part) },
+    ], { deflate: true });
+    const mesh = await parse3mf(zip);
+    expect(triangleCount(mesh)).toBe(2);
+    const xs = [...mesh.positions].filter((_, i) => i % 3 === 0);
+    expect(Math.min(...xs)).toBeCloseTo(150);
+
+    // Partie absente de l'archive : rien à rendre, l'erreur le dit.
+    const missing = makeZip([{ name: '3D/3dmodel.model', data: new TextEncoder().encode(main) }]);
+    await expect(parse3mf(missing)).rejects.toThrow('sans triangle exploitable');
+  });
+
   test('XML invalide ou sans triangle → MeshParseError', () => {
     expect(() => meshFrom3mfModelXml('<model><')).toThrow(MeshParseError);
     expect(() => meshFrom3mfModelXml(model('<object id="1"><mesh></mesh></object>', '<item objectid="1"/>'))).toThrow(MeshParseError);

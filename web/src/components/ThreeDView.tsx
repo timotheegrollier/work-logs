@@ -97,7 +97,8 @@ export function ThreeDView({ file, className }: { file: Attachment; className?: 
   const label = file.filename;
   return (
     <figure className={'threed-view' + (className ? ` ${className}` : '')} aria-label={`Aperçu 3D de ${label}`}>
-      <div className="threed-stage">
+      {/* En erreur, la zone 3D resterait vide : seul le message s'affiche. */}
+      <div className="threed-stage" hidden={Boolean(error)}>
         <canvas
           ref={canvasRef}
           className="threed-canvas"

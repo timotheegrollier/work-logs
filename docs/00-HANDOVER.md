@@ -1,5 +1,16 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Aperçu 3MF des slicers (extension Production) — 2026-12-01
+
+- Les 3MF de **Creality Print** (et Bambu Studio, Orca…) affichaient une zone 3D vide et « Fichier
+  3MF sans triangle exploitable » : leur `3D/3dmodel.model` ne contient que des renvois
+  `<component p:path="/3D/Objects/object_N.model">`, les maillages étant dans ces autres parties.
+  `parse-3mf.ts` les charge maintenant à la demande, avec des identifiants d'objets propres à chaque
+  partie (« partie#id »). Vérifié sur deux vrais fichiers K1 Max : 22 002 et 18 292 triangles, les
+  sept pièces du plateau visibles. En erreur, la zone 3D vide est masquée (`ThreeDView`).
+- Le test e2e `threed.spec.ts` ne prouve pas qu'un pixel est dessiné (`toDataURL` d'un canvas WebGL
+  vierge est non vide) : le test qui compte est `parse-3mf.test.ts` (extension Production).
+
 ## Assistant IA : suggestions locales, fil animé, Groq réparé — 2026-11-30, v0.98.0
 
 - **Suggestions d’accueil tirées sur l’appareil (§103).** Le renouvellement par l’IA de la v0.97.0

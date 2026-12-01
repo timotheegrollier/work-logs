@@ -5,17 +5,23 @@ import { unzip } from './zip';
 /**
  * 3MF (3D Manufacturing Format) : conteneur ZIP dont la partie `3D/3dmodel.model`
  * contient un XML de maillages. On rend les `<mesh>`, on suit les `<component>`
- * et les `<item>` du `<build>` avec leurs transformations 3×4. Unités et
- * couleurs ignorées : seul le volume imprimé compte pour l'aperçu.
+ * et les `<item>` du `<build>` avec leurs transformations 3×4. Extension
+ * « Production » (Creality Print, Bambu Studio, Orca…) : un `<component p:path>`
+ * renvoie à un objet d'une autre partie `.model` du ZIP. Unités et couleurs
+ * ignorées : seul le volume imprimé compte pour l'aperçu.
  */
 
 interface Object3mf {
-  id: string;
   mesh: { vertices: number[]; triangles: number[] } | null;
-  components: { objectid: string; transform: Mat4 }[];
+  /** `ref` : « partie#id », les identifiants n'étant uniques que dans leur partie. */
+  components: { ref: string; transform: Mat4 }[];
 }
 
 const CORE_NS = '*';
+const PRODUCTION_NS = 'http://schemas.microsoft.com/3dmanufacturing/production/2015/06';
+const MAIN_PART = '/3d/3dmodel.model';
+/** Nom de partie normalisé : `/3D/Objects/object_1.model` et `3D/objects/OBJECT_1.model` se rejoignent. */
+const partName = (name: string): string => `/${name.replace(/^\/+/, '')}`.toLowerCase();
 
 /** Fichier `.3mf` complet (octets ZIP) → maillage triangulaire. */
 export async function parse3mf(bytes: Uint8Array): Promise<Mesh> {
@@ -27,8 +33,13 @@ export async function parse3mf(bytes: Uint8Array): Promise<Mesh> {
   }
   const modelKey = findModelPart(entries);
   if (!modelKey) throw new MeshParseError('Fichier 3MF sans partie 3D/3dmodel.model.');
-  const xml = new TextDecoder().decode(entries.get(modelKey)!);
-  return meshFrom3mfModelXml(xml);
+  const decoder = new TextDecoder();
+  const parts = new Map([...entries].map(([name, data]) => [partName(name), data]));
+  const readPart = (part: string) => {
+    const data = parts.get(part);
+    return data && decoder.decode(data);
+  };
+  return meshFrom3mfModelXml(decoder.decode(entries.get(modelKey)!), readPart, partName(modelKey));
 }
 
 function findModelPart(entries: Map<string, Uint8Array>): string | null {
@@ -38,42 +49,52 @@ function findModelPart(entries: Map<string, Uint8Array>): string | null {
     ?? null;
 }
 
-/** XML `3dmodel.model` → maillage. Exposé pour les tests. */
-export function meshFrom3mfModelXml(xml: string): Mesh {
+/**
+ * XML `3dmodel.model` → maillage. `readPart` rend le XML d'une autre partie
+ * (nom normalisé) pour les composants de l'extension Production. Exposé pour les tests.
+ */
+export function meshFrom3mfModelXml(xml: string, readPart: (part: string) => string | undefined = () => undefined, mainPart = MAIN_PART): Mesh {
   if (typeof DOMParser !== 'function') throw new MeshParseError('Analyse XML indisponible.');
-  const doc = new DOMParser().parseFromString(xml, 'application/xml');
-  if (doc.getElementsByTagName('parsererror').length > 0) {
-    throw new MeshParseError('Fichier 3MF invalide : XML illisible.');
-  }
-
   const objects = new Map<string, Object3mf>();
-  const referenced = new Set<string>();
-  for (const element of doc.getElementsByTagNameNS(CORE_NS, 'object')) {
-    const id = element.getAttribute('id');
-    if (id === null) continue;
-    const object: Object3mf = { id, mesh: null, components: [] };
-    const meshEl = element.getElementsByTagNameNS(CORE_NS, 'mesh')[0];
-    if (meshEl) object.mesh = readMesh(meshEl);
-    for (const component of element.getElementsByTagNameNS(CORE_NS, 'component')) {
-      const objectid = component.getAttribute('objectid');
-      if (objectid === null) continue;
-      referenced.add(objectid);
-      object.components.push({ objectid, transform: from3mf(component.getAttribute('transform')) });
+  const loaded = new Set<string>();
+  const load = (part: string, source = readPart(part)): Document | null => {
+    if (loaded.has(part) || source === undefined) return null;
+    loaded.add(part);
+    const doc = new DOMParser().parseFromString(source, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length > 0) {
+      throw new MeshParseError('Fichier 3MF invalide : XML illisible.');
     }
-    objects.set(id, object);
-  }
+    for (const element of doc.getElementsByTagNameNS(CORE_NS, 'object')) {
+      const id = element.getAttribute('id');
+      if (id === null) continue;
+      const meshEl = element.getElementsByTagNameNS(CORE_NS, 'mesh')[0];
+      const object: Object3mf = { mesh: meshEl ? readMesh(meshEl) : null, components: [] };
+      for (const component of element.getElementsByTagNameNS(CORE_NS, 'component')) {
+        const objectid = component.getAttribute('objectid');
+        if (objectid === null) continue;
+        const path = component.getAttributeNS(PRODUCTION_NS, 'path');
+        const target = path ? partName(path) : part;
+        if (path) load(target);
+        object.components.push({ ref: `${target}#${objectid}`, transform: from3mf(component.getAttribute('transform')) });
+      }
+      objects.set(`${part}#${id}`, object);
+    }
+    return doc;
+  };
+  const doc = load(mainPart, xml)!;
 
   const out: number[] = [];
   const items = doc.getElementsByTagNameNS(CORE_NS, 'item');
   if (items.length > 0) {
     for (const item of items) {
       const objectid = item.getAttribute('objectid');
-      if (objectid !== null) collect(objects, objectid, from3mf(item.getAttribute('transform')), out);
+      if (objectid !== null) collect(objects, `${mainPart}#${objectid}`, from3mf(item.getAttribute('transform')), out);
     }
   } else {
-    // Sans <build>, on rend les objets non référencés par un <component>.
-    for (const object of objects.values()) {
-      if (!referenced.has(object.id)) collect(objects, object.id, identity(), out);
+    // Sans <build>, on rend les objets de la partie principale non référencés par un <component>.
+    const referenced = new Set([...objects.values()].flatMap(({ components }) => components.map(({ ref }) => ref)));
+    for (const key of objects.keys()) {
+      if (key.startsWith(`${mainPart}#`) && !referenced.has(key)) collect(objects, key, identity(), out);
     }
   }
 
@@ -102,12 +123,12 @@ function readMesh(meshEl: Element): { vertices: number[]; triangles: number[] } 
   return { vertices, triangles };
 }
 
-function collect(objects: Map<string, Object3mf>, id: string, transform: Mat4, out: number[]): void {
-  const object = objects.get(id);
+function collect(objects: Map<string, Object3mf>, key: string, transform: Mat4, out: number[]): void {
+  const object = objects.get(key);
   if (!object) return;
   if (object.mesh) emitMesh(object.mesh, transform, out);
   for (const component of object.components) {
-    collect(objects, component.objectid, multiply(transform, component.transform), out);
+    collect(objects, component.ref, multiply(transform, component.transform), out);
   }
 }
 

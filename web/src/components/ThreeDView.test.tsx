@@ -38,5 +38,7 @@ describe('ThreeDView', () => {
     vi.mocked(readAttachmentBlob).mockRejectedValue(new Error('introuvable'));
     render(<ThreeDView file={file} />);
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('introuvable'));
+    // Pas de zone 3D vide à côté du message.
+    expect(screen.queryByRole('img', { name: /Modèle 3D piece\.stl/ })).not.toBeInTheDocument();
   });
 });

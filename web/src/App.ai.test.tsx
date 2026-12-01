@@ -654,7 +654,7 @@ describe('IA dans les notes : contexte, affinement et actions', () => {
       entries: [{ id: 'en_note', title: 'Pompe', content_md: 'La pompe fuit.', project_id: 'pr_bassin' }],
       tasks: [
         { id: 'tk_voisine', title: 'Réparer la pompe', project_id: 'pr_bassin', due_date: '2026-11-01' },
-        { id: 'tk_sans_rapport', title: 'Commander des fournitures', project_id: 'pr_bassin', due_date: '2026-12-01' },
+        { id: 'tk_sans_rapport', title: 'Commander des fournitures', project_id: 'pr_bassin', due_date: '2026-10-15' },
         { id: 'tk_autre', title: 'Pompe secrète', project_id: 'pr_autre', due_date: '2026-11-02' },
         { id: 'tk_fini', title: 'Pompe terminée', project_id: 'pr_bassin', status: 'done', due_date: '2026-11-03' },
       ],
@@ -668,7 +668,7 @@ describe('IA dans les notes : contexte, affinement et actions', () => {
     expect(sent).toContain('Réparer la pompe — priorité haute ; échéance 2026-11-01');
     // Une tâche du projet sans mot commun avec la note n'est plus envoyée du tout.
     expect(sent).not.toContain('Commander des fournitures');
-    expect(sent).not.toContain('2026-12-01');
+    expect(sent).not.toContain('2026-10-15');
     expect(sent).not.toContain('Pompe secrète');
     expect(sent).not.toContain('Pompe terminée');
     fireEvent.click(screen.getByText('Contexte utilisé par l’IA'));
