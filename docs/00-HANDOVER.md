@@ -1,6 +1,6 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
-## Aperçu 3MF des slicers (extension Production) — 2026-12-01
+## Aperçu 3MF des slicers (extension Production) — 2026-12-01, v0.98.1
 
 - Les 3MF de **Creality Print** (et Bambu Studio, Orca…) affichaient une zone 3D vide et « Fichier
   3MF sans triangle exploitable » : leur `3D/3dmodel.model` ne contient que des renvois
