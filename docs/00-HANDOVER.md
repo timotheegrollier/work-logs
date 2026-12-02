@@ -1,6 +1,6 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
-## Épingler une note ou une tâche, en tête des listes — 2026-12-02
+## Épingler une note ou une tâche, en tête des listes — 2026-12-02, v0.99.0
 
 - **Notes.** Nouvelle colonne `entries.pinned` (migration additive, défaut 0). Le ★ d'une ligne
   du journal, ou le bouton de la barre de l'entrée, épingle la note : elle quitte les groupes de
