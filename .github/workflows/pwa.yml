@@ -52,7 +52,7 @@ jobs:
           # client Web, que Google exige à l'échange du code. Absent : flux « jeton » d'une heure.
           VITE_GOOGLE_TOKEN_PROXY: ${{ vars.GOOGLE_TOKEN_PROXY_URL }}
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
       - name: Déployer l'artefact Pages
