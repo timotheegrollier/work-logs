@@ -44,6 +44,25 @@ describe('lecture d’un flux SSE compatible OpenAI', () => {
     expect(result.error).toBe('Quota dépassé.');
   });
 
+  test('s’arrête au [DONE] sans attendre la fermeture de la connexion', async () => {
+    let pulls = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        if (pulls === 1) controller.enqueue(new TextEncoder().encode(
+          event({ choices: [{ delta: { content: 'Fini' } }] }) + 'data: [DONE]\n\n',
+        ));
+        // La connexion reste ouverte après `[DONE]` : la lecture doit s’arrêter seule.
+      },
+    });
+    const result = await Promise.race([
+      readOpenAiStream(body),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('lecture bloquée')), 500)),
+    ]);
+    expect(result.content).toBe('Fini');
+    expect(result.error).toBeUndefined();
+  });
+
   test('un flux coupé sans fin ni [DONE] n’est pas pris pour une réponse complète', async () => {
     const result = await readOpenAiStream(streamOf(event({ choices: [{ delta: { content: 'Partiel' } }] })));
     expect(result.content).toBe('Partiel');

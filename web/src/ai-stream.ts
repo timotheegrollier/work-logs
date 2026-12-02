@@ -35,6 +35,8 @@ export async function readOpenAiStream(
   const result: OpenAiStreamResult = { content: '' };
   let buffer = '';
   let completed = false;
+  // `[DONE]` est la seule fin certaine : la connexion peut rester ouverte après.
+  let ended = false;
 
   const consume = (event: string) => {
     const data = event.split(/\r?\n/)
@@ -45,6 +47,7 @@ export async function readOpenAiStream(
     if (!data) return;
     if (data === '[DONE]') {
       completed = true;
+      ended = true;
       return;
     }
     let chunk: StreamChunk;
@@ -72,7 +75,7 @@ export async function readOpenAiStream(
   };
 
   try {
-    for (;;) {
+    while (!ended) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -84,10 +87,16 @@ export async function readOpenAiStream(
         const event = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary + (boundary === crlf ? 4 : 2));
         consume(event);
+        if (ended) break;
       }
     }
-    buffer += decoder.decode();
-    if (buffer.trim()) consume(buffer);
+    if (ended) {
+      // Ne pas attendre une connexion que le fournisseur laisse ouverte après `[DONE]`.
+      await reader.cancel().catch(() => {});
+    } else {
+      buffer += decoder.decode();
+      if (buffer.trim()) consume(buffer);
+    }
   } finally {
     reader.releaseLock();
   }

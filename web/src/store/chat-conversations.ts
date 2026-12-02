@@ -59,7 +59,11 @@ export async function readChatConversations(): Promise<ChatSession[]> {
 
 export function writeChatConversations(upsert: readonly ChatSession[], remove: readonly string[]): Promise<void> {
   return database.writeAll([
-    ...upsert.map(({ id: _id, ...value }) => ({ table, value })),
+    ...upsert.map(({ id: _id, turns, ...value }) => ({
+      table,
+      // L'aperçu n'a de sens que pendant la requête : il ne part jamais dans l'historique.
+      value: { ...value, turns: turns.map(({ live: _live, ...turn }) => turn) },
+    })),
     ...remove.map((key) => ({ table, key, operation: 'delete' as const })),
   ]);
 }

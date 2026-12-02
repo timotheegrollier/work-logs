@@ -29,6 +29,23 @@ describe('compression des images du chat', () => {
     expect(convertToBlob).toHaveBeenCalledWith({ type: 'image/webp', quality: 0.8 });
   });
 
+  test('sans OffscreenCanvas, le canvas classique compresse quand même', async () => {
+    const drawImage = vi.fn();
+    const toBlob = vi.fn((done: BlobCallback, type?: string) => {
+      expect(type).toBe('image/webp');
+      done(new Blob([new Uint8Array([7, 8])], { type: 'image/webp' }));
+    });
+    const canvas = { width: 0, height: 0, getContext: () => ({ drawImage }), toBlob };
+    vi.stubGlobal('OffscreenCanvas', undefined);
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 2000, height: 1000, close: vi.fn() })));
+    const create = vi.spyOn(document, 'createElement').mockReturnValue(canvas as unknown as HTMLElement);
+    const original = new File([new Uint8Array(500 * 1024)], 'plan.png', { type: 'image/png' });
+    const result = await compressChatImage(original, { width: 2000, height: 1000 });
+    create.mockRestore();
+    expect(result.size).toBe(2);
+    expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, MAX_IMAGE_SIDE, 512);
+  });
+
   test('n’agrandit pas une image déjà petite et légère', async () => {
     const decode = vi.fn();
     vi.stubGlobal('createImageBitmap', decode);

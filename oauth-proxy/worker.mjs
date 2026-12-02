@@ -53,8 +53,9 @@ const MAX_CHAT_IMAGES = 5;
 const MAX_IMAGE_BYTES = 5 * MIB;
 const MAX_CHAT_IMAGE_BYTES = 10 * MIB;
 const MIN_ENGINE_ATTEMPT_MS = 2_000;
-// Une réponse en flux peut être longue : le budget de la chaîne couvre l’affichage, pas seulement les en-têtes.
-const STREAM_BUDGET_MS = 45_000;
+// Une réponse en flux peut être longue : le budget couvre l’affichage, pas seulement les en-têtes.
+// Il reste sous les 45 s de l’app, pour que Gemma ait le temps de répondre avant son abandon.
+const STREAM_BUDGET_MS = 38_000;
 const STREAM_ATTEMPT_MS = 30_000;
 const IMAGE_DATA_PREFIX = /^data:image\/(?:jpeg|png|webp);base64,/;
 const CHAT_ROLES = new Set(['system', 'user', 'assistant']);
@@ -275,6 +276,8 @@ function streamedReply(upstream, { origin, model, provider, limits, store, input
   let resolved = model;
   let usage;
   let finished = false;
+  // `[DONE]` seul : la connexion du fournisseur peut rester ouverte après.
+  let ended = false;
   const consume = (event) => {
     const data = event.split(/\r?\n/)
       .filter((line) => line.startsWith('data:'))
@@ -283,6 +286,7 @@ function streamedReply(upstream, { origin, model, provider, limits, store, input
     if (!data) return;
     if (data === '[DONE]') {
       finished = true;
+      ended = true;
       return;
     }
     let chunk;
@@ -303,7 +307,7 @@ function streamedReply(upstream, { origin, model, provider, limits, store, input
       const reader = upstream.body.getReader();
       let failed = false;
       try {
-        for (;;) {
+        while (!ended) {
           const { value, done } = await reader.read();
           if (done) break;
           controller.enqueue(value);
@@ -316,11 +320,24 @@ function streamedReply(upstream, { origin, model, provider, limits, store, input
             const event = buffer.slice(0, boundary);
             buffer = buffer.slice(boundary + (boundary === crlf ? 4 : 2));
             consume(event);
+            if (ended) break;
           }
         }
-        buffer += decoder.decode();
-        if (buffer.trim()) consume(buffer);
-        if (!finished) controller.enqueue(encoder.encode(sseEvent('[DONE]')));
+        if (ended) {
+          // Ne pas garder ouverte une réponse que le fournisseur a lui-même terminée.
+          await reader.cancel().catch(() => {});
+        } else {
+          buffer += decoder.decode();
+          if (buffer.trim()) consume(buffer);
+        }
+        if (!finished) {
+          // Fin de connexion sans `finish_reason` ni `[DONE]` : le flux est tronqué.
+          // Un simple `[DONE]` ferait passer la coupure pour une réponse complète.
+          failed = true;
+          controller.enqueue(encoder.encode(
+            sseEvent({ error: { message: 'La réponse IA s’est interrompue. Réessaie.' } }) + sseEvent('[DONE]'),
+          ));
+        }
         controller.close();
       } catch {
         failed = true;

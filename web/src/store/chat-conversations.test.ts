@@ -54,3 +54,12 @@ test('ajout et effacement ciblent les identifiants persistants dans une seule tr
     { table: 'conversations', key: 'beta', operation: 'delete' },
   ]);
 });
+
+test('n’enregistre pas l’aperçu du flux dans l’historique', async () => {
+  writeAll.mockClear();
+  writeAll.mockResolvedValueOnce(undefined);
+  const turns = [{ id: 1, question: 'Résume', live: 'Le compte' }];
+  await writeChatConversations([{ ...saved('alpha', 1, { turns }), id: 3 }], []);
+  const [[entry]] = writeAll.mock.calls[0] as [{ value: { turns: unknown[] } }[]];
+  expect(entry.value.turns).toEqual([{ id: 1, question: 'Résume' }]);
+});

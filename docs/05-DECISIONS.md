@@ -4285,8 +4285,13 @@ chemin le lit sans changer le contrat.
 **Pas de bascule après le premier morceau.** Une erreur avant les en-têtes laisse la chaîne
 habituelle essayer le modèle suivant. Après le premier morceau, relancer un autre modèle
 mélangerait deux réponses dans la même bulle : le flux se termine par une erreur SSE et
-l’app affiche un message. L’aperçu ne rend que la valeur de `reply` extraite au fil de l’eau,
-jamais la structure JSON ni les champs d’action ; il disparaît à la réponse complète.
+l’app affiche un message. Un `[DONE]` reçu arrête la lecture sans attendre la fermeture de la
+connexion, dans l’app comme dans le Worker ; côté Worker, une connexion qui se ferme sans
+`finish_reason` ni `[DONE]` devient une erreur SSE plutôt qu’un `[DONE]` ajouté, qui ferait
+passer une coupure pour une réponse complète. Le budget du Worker (38 s) reste sous les 45 s
+de l’app. L’aperçu ne rend que la valeur de `reply` extraite au fil de l’eau, jamais la
+structure JSON ni les champs d’action ; il disparaît à la réponse complète, n’est jamais
+enregistré dans l’historique, et l’écran n’est réécrit qu’une fois par 100 ms.
 
 **Un `stream` refusé ne se redemande pas.** Un 400/422 sur le paramètre `stream` (hors clé
 refusée, traitée avant) fait repartir la même demande une seule fois sans flux : le texte part

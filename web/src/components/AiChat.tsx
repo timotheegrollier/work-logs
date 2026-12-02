@@ -15,6 +15,8 @@ const CHAT_WIDTH_KEY = 'worklogs-assistant-width';
 const CHAT_MIN_WIDTH = 500;
 const CHAT_DEFAULT_WIDTH = 1460;
 const CHAT_MAX_WIDTH = 2400;
+// Chaque aperçu réécrit la conversation : dix par seconde suffisent pour le flux.
+const STREAM_PREVIEW_MS = 100;
 const MAX_ACTIVITY_STEPS = 24;
 
 function readChatWidth() {
@@ -115,6 +117,7 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
   const [attachmentFeedback, setAttachmentFeedback] = useState<Record<number, AttachmentFeedback>>({});
   const pendingProposals = useRef(new Set<string>());
   const writeQueue = useRef<Promise<void> | null>(null);
+  const partialAt = useRef(new Map<number, number>());
   const lastTurnId = useRef(0);
   const lastSessionId = useRef(1);
   const [sessions, renderSessions] = useState(() => [newSession(1)]);
@@ -347,7 +350,12 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
           setProgress((current) => ({ ...current, [id]: step }));
         },
         onPartial: (text) => {
-          if (isCurrent()) patch({ live: text });
+          if (!isCurrent()) return;
+          const now = Date.now();
+          // Une remise à zéro (nouvelle étape) passe tout de suite, sans attendre le suivant.
+          if (text && now - (partialAt.current.get(id) ?? 0) < STREAM_PREVIEW_MS) return;
+          partialAt.current.set(id, now);
+          patch({ live: text });
         },
       });
       if (isCurrent()) {
@@ -362,6 +370,7 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
     } catch (cause) {
       if (isCurrent()) patch(cause instanceof AiCancelled ? { stopped: true, live: undefined } : { error: (cause as Error).message || 'La demande à l’assistant a échoué.', live: undefined });
     } finally {
+      partialAt.current.delete(id);
       if (isCurrent()) {
         requests.current.delete(sessionId);
         clearProgress(id);

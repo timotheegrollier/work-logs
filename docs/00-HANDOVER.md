@@ -9,8 +9,11 @@
   refuse (400/422), la demande repart **une fois** sans flux, et ce fournisseur ne le redemande
   plus (`streamRefused`, comme `reasoning_effort`). Un flux
   interrompu après le premier morceau s’arrête avec un message : aucun autre modèle ne
-  recommence par-dessus l’aperçu. L’aperçu (`ChatTurn.live`) ne montre que le champ `reply`,
-  jamais la structure JSON ; il est effacé dès la réponse complète, à l’arrêt ou en erreur.
+  recommence par-dessus l’aperçu. Un `[DONE]` reçu arrête la lecture (app et Worker) ; une
+  connexion fermée sans `finish_reason` devient une erreur SSE, et le budget Worker (38 s)
+  reste sous les 45 s de l’app. L’aperçu (`ChatTurn.live`) ne montre que le champ `reply`,
+  jamais la structure JSON ; il est effacé dès la réponse complète, à l’arrêt ou en erreur,
+  n’est jamais enregistré dans l’historique et n’est réécrit qu’une fois par 100 ms.
 - **JSON par fournisseur.** `providerJsonSuffix()` ajoute une consigne courte adaptée (Qwen :
   pas de réflexion ; Gemini : pas de bloc de code ; Groq, OpenRouter : pas de texte autour).
   Gemini natif reçoit aussi `responseMimeType: application/json`. Un objet commencé mais
@@ -24,10 +27,11 @@
   nouveau destinataire de données.
 - **Tests** : `ai-stream.test.ts`, `ai-suggest.test.ts` (SSE, repli JSON, refus du flux, suffixes),
   `ai-chat.test.ts` (aperçu, réparation, plafonds), `AiChat.test.tsx` (bulle live remplacée par
-  la réponse), `image-compress.test.ts`, `oauth-proxy/worker.test.mjs` (flux Groq, repli Gemma,
-  `stream` invalide). `./scripts/check.sh` vert le 2026-12-01 avec **2 392 tests**, dont un
-  échec attendu : 390 API · 1 679 front (+1 attendu) · 49 desktop · 60 scripts · 39 Worker ·
-  11 relais · 141 navigateur · 22 Electron.
+  la réponse), `image-compress.test.ts`, `chat-conversations.test.ts` (aperçu jamais enregistré),
+  `oauth-proxy/worker.test.mjs` (flux Groq, flux tronqué, repli Gemma, `stream` invalide).
+  `./scripts/check.sh` vert le 2026-12-01 avec **2 397 tests**, dont un échec attendu :
+  390 API · 1 682 front (+1 attendu) · 49 desktop · 60 scripts · 41 Worker · 11 relais ·
+  141 navigateur · 22 Electron.
 
 ## Assistant ciblé et choix du service IA (WorkLogs, Groq, Gemini, navigateur) — 2026-12-01, v0.98.1
 

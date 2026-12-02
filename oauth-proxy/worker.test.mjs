@@ -390,6 +390,46 @@ test('discussion en flux : un refus avant les en-têtes passe à Gemma, aussi en
   assert.equal(gemma.calls.length, 1);
 });
 
+test('discussion en flux : après [DONE], la connexion du fournisseur n’est pas attendue', async () => {
+  const gemma = fakeChatBindings();
+  const env = { ...gemma.env, GROQ_API_KEY: 'gsk-test', AI_USAGE: fakeUsage() };
+  let pulls = 0;
+  stubGemini(() => new Response(new ReadableStream({
+    pull(controller) {
+      pulls += 1;
+      if (pulls === 1) controller.enqueue(new TextEncoder().encode(
+        'data: {"choices":[{"delta":{"content":"Fini"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      ));
+      // La connexion reste ouverte après `[DONE]` : le Worker doit rendre la main.
+    },
+  }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+  const response = await postChat(env, { body: JSON.stringify({ ...CHAT_REQUEST, stream: true }) });
+  const body = await Promise.race([
+    response.text(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('flux bloqué')), 500)),
+  ]);
+  assert.match(body, /"content":"Fini"/);
+  assert.match(body, /\[DONE\]/);
+});
+
+test('discussion en flux : une coupure sans finish ni [DONE] devient une erreur SSE', async () => {
+  const gemma = fakeChatBindings();
+  const env = { ...gemma.env, GROQ_API_KEY: 'gsk-test', AI_USAGE: fakeUsage() };
+  stubGemini(() => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Partiel"}}]}\n\n'));
+      controller.close();
+    },
+  }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+  const response = await postChat(env, { body: JSON.stringify({ ...CHAT_REQUEST, stream: true }) });
+  const body = await response.text();
+  assert.match(body, /"content":"Partiel"/);
+  assert.match(body, /"error"/);
+  assert.match(body, /interrompue/);
+  assert.match(body, /\[DONE\]/);
+  assert.equal(gemma.calls.length, 0);
+});
+
 test('discussion : un `stream` qui n’est pas un booléen est refusé avant l’inférence', async () => {
   const { env, calls } = fakeChatBindings();
   const response = await postChat(env, { body: JSON.stringify({ ...CHAT_REQUEST, stream: 'oui' }) });

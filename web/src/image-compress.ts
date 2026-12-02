@@ -24,14 +24,17 @@ export async function compressChatImage(file: File, size: { width: number; heigh
     bitmap = await createImageBitmap(file);
     const target = fitImageSize(bitmap.width, bitmap.height);
     if (!target.width || !target.height) return file;
-    const canvas = typeof OffscreenCanvas === 'function'
+    // Le booléen sert aussi au rendu : `instanceof OffscreenCanvas` jetterait sur
+    // les navigateurs qui n’ont que le canvas classique.
+    const offscreen = typeof OffscreenCanvas === 'function';
+    const canvas = offscreen
       ? new OffscreenCanvas(target.width, target.height)
       : Object.assign(document.createElement('canvas'), target);
     const context = canvas.getContext('2d');
     if (!context) return file;
     context.drawImage(bitmap, 0, 0, target.width, target.height);
-    const blob = canvas instanceof OffscreenCanvas
-      ? await canvas.convertToBlob({ type: 'image/webp', quality: QUALITY }).catch(() => null)
+    const blob = offscreen
+      ? await (canvas as OffscreenCanvas).convertToBlob({ type: 'image/webp', quality: QUALITY }).catch(() => null)
       : await new Promise<Blob | null>((resolve) => (canvas as HTMLCanvasElement).toBlob(resolve, 'image/webp', QUALITY));
     if (!blob || blob.size >= file.size) return file;
     return new File([blob], file.name, { type: blob.type || 'image/webp' });
