@@ -14,7 +14,7 @@
 // Déploiement et vérification : docs/08-GOOGLE-DOCS.md « Relais de jetons ».
 // Exports : `default`, et la classe du compteur partagé (objet durable déclaré dans `wrangler.toml`).
 
-import { askEngine, CHAIN_BUDGET_MS, ENGINE_ATTEMPT_MS, engineChain, GEMMA_MODEL, nextReset, PROVIDERS, refreshCatalog, statusView, usageStore } from './ai-engines.mjs';
+import { askEngine, askEngineStream, CHAIN_BUDGET_MS, ENGINE_ATTEMPT_MS, engineChain, GEMMA_MODEL, nextReset, PROVIDERS, refreshCatalog, statusView, usageStore } from './ai-engines.mjs';
 
 export { AiUsage } from './ai-engines.mjs';
 
@@ -53,6 +53,9 @@ const MAX_CHAT_IMAGES = 5;
 const MAX_IMAGE_BYTES = 5 * MIB;
 const MAX_CHAT_IMAGE_BYTES = 10 * MIB;
 const MIN_ENGINE_ATTEMPT_MS = 2_000;
+// Une réponse en flux peut être longue : le budget de la chaîne couvre l’affichage, pas seulement les en-têtes.
+const STREAM_BUDGET_MS = 45_000;
+const STREAM_ATTEMPT_MS = 30_000;
 const IMAGE_DATA_PREFIX = /^data:image\/(?:jpeg|png|webp);base64,/;
 const CHAT_ROLES = new Set(['system', 'user', 'assistant']);
 const CHAT_FINISH_REASONS = new Set(['stop', 'length', 'content_filter']);
@@ -151,6 +154,7 @@ function chatParams(body) {
   if (!Number.isInteger(maxTokens) || maxTokens < 1) return null;
   const format = body.response_format?.type;
   if (body.response_format !== undefined && format !== 'json_object' && format !== 'text') return null;
+  if (body.stream !== undefined && typeof body.stream !== 'boolean') return null;
 
   const messages = [];
   let textLength = 0;
@@ -188,6 +192,7 @@ function chatParams(body) {
   if (!messages.some(({ role }) => role === 'user')) return null;
   return {
     imageCount,
+    stream: body.stream === true,
     messages,
     temperature: typeof body.temperature === 'number' && body.temperature >= 0 && body.temperature <= 2 ? body.temperature : 0.4,
     max_completion_tokens: Math.min(maxTokens, MAX_CHAT_TOKENS),
@@ -233,6 +238,118 @@ function chatAnswer(result, model) {
 
 const tokensOf = (answer) => ({ input_tokens: answer.usage?.prompt_tokens ?? 0, output_tokens: answer.usage?.completion_tokens ?? 0 });
 
+function sseHeaders(origin) {
+  return {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Accel-Buffering': 'no',
+    ...cors(origin),
+  };
+}
+
+/** Une donnée SSE ; `[DONE]` reste nu, tout le reste est du JSON. */
+function sseEvent(value) {
+  return `data: ${typeof value === 'string' ? value : JSON.stringify(value)}\n\n`;
+}
+
+/** Réponse complète (Gemma, ou fournisseur qui ignore `stream`) rendue en un seul événement. */
+function answerStream(answer, origin) {
+  const choice = answer.choices[0];
+  return new Response(sseEvent({
+    model: answer.model,
+    choices: [{ index: 0, delta: { role: 'assistant', content: choice.message.content ?? '' }, finish_reason: choice.finish_reason }],
+    ...(answer.usage && { usage: answer.usage }),
+  }) + sseEvent('[DONE]'), { headers: sseHeaders(origin) });
+}
+
+/**
+ * Recopie le flux du fournisseur tel quel et retient le texte, le modèle et
+ * l’usage pour le compteur. Une coupure après les en-têtes devient une erreur
+ * SSE : le statut 200 est déjà parti.
+ */
+function streamedReply(upstream, { origin, model, provider, limits, store, inputTokens }) {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let buffer = '';
+  let content = '';
+  let resolved = model;
+  let usage;
+  let finished = false;
+  const consume = (event) => {
+    const data = event.split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).replace(/^ /, ''))
+      .join('\n').trim();
+    if (!data) return;
+    if (data === '[DONE]') {
+      finished = true;
+      return;
+    }
+    let chunk;
+    try {
+      chunk = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (typeof chunk?.model === 'string') resolved = chunk.model;
+    if (chunk?.usage) usage = chunk.usage;
+    const choice = chunk?.choices?.[0];
+    const piece = choice?.delta?.content ?? choice?.message?.content;
+    if (typeof piece === 'string') content += piece;
+    if (typeof choice?.finish_reason === 'string') finished = true;
+  };
+  const stream = new ReadableStream({
+    async start(controller) {
+      const reader = upstream.body.getReader();
+      let failed = false;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          controller.enqueue(value);
+          buffer += decoder.decode(value, { stream: true });
+          for (;;) {
+            const lf = buffer.indexOf('\n\n');
+            const crlf = buffer.indexOf('\r\n\r\n');
+            const boundary = lf < 0 ? crlf : crlf < 0 ? lf : Math.min(lf, crlf);
+            if (boundary < 0) break;
+            const event = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + (boundary === crlf ? 4 : 2));
+            consume(event);
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.trim()) consume(buffer);
+        if (!finished) controller.enqueue(encoder.encode(sseEvent('[DONE]')));
+        controller.close();
+      } catch {
+        failed = true;
+        try {
+          controller.enqueue(encoder.encode(sseEvent({ error: { message: 'La réponse IA s’est interrompue. Réessaie.' } }) + sseEvent('[DONE]')));
+          controller.close();
+        } catch {
+          // Le client est déjà parti.
+        }
+      } finally {
+        try { reader.releaseLock(); } catch { /* flux déjà détaché */ }
+        const input = Number.isSafeInteger(usage?.prompt_tokens) ? usage.prompt_tokens : inputTokens;
+        const output = Number.isSafeInteger(usage?.completion_tokens) ? usage.completion_tokens : Math.ceil(content.length / 4);
+        try {
+          await (failed && !content
+            ? store.record({ type: 'error', model, provider, reason: 'flux interrompu' })
+            : store.record({ type: 'success', model, provider, resolved, limits, input_tokens: input, output_tokens: output }));
+        } catch {
+          // Le compteur ne doit pas couper un flux déjà terminé.
+        }
+      }
+    },
+    cancel() {
+      return upstream.body.cancel().catch(() => {});
+    },
+  });
+  return new Response(stream, { headers: sseHeaders(origin) });
+}
+
 async function aiStatus(request, env, origin) {
   if (!aiOrigin(origin)) return chatError('Origine non autorisée.', 403);
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...cors(origin), 'Access-Control-Allow-Methods': 'GET' } });
@@ -241,6 +358,60 @@ async function aiStatus(request, env, origin) {
   const now = Date.now();
   const state = await refreshCatalog(env, await store.state(), store, now);
   return reply(statusView(env, state, now), 200, origin);
+}
+
+/** Chaîne de secours en flux : chaque moteur à clé, puis Gemma en un événement final. */
+async function streamCompletion({ env, origin, completion, engines, store, state }) {
+  const blockedUntil = (id) => state?.models?.[id]?.blocked_until ?? 0;
+  const inputTokens = Math.ceil(JSON.stringify(completion.messages).length / 4);
+  const deadline = Date.now() + STREAM_BUDGET_MS;
+  for (const [index, engine] of engines.entries()) {
+    const { id: model, provider } = engine;
+    const left = deadline - Date.now();
+    if (left < MIN_ENGINE_ATTEMPT_MS) break;
+    const canReserveFallback = index < engines.length - 1 && left >= 2 * MIN_ENGINE_ATTEMPT_MS;
+    const affordable = Math.max(STREAM_ATTEMPT_MS, 1_000 + completion.max_completion_tokens * 2);
+    const timeout = Math.min(canReserveFallback ? left - MIN_ENGINE_ATTEMPT_MS : left, affordable);
+    const attempt = await askEngineStream(engine, completion, env[PROVIDERS[provider].secret], Date.now(), timeout);
+    if (attempt.response) {
+      return streamedReply(attempt.response, { origin, model, provider, limits: attempt.limits, store, inputTokens });
+    }
+    const answer = attempt.result && chatAnswer(attempt.result, typeof attempt.result.model === 'string' ? attempt.result.model : model);
+    if (answer) {
+      await store.record({ type: 'success', model, provider, resolved: answer.model, limits: attempt.limits, ...tokensOf(answer) });
+      return answerStream(answer, origin);
+    }
+    await store.record(attempt.block
+      ? { type: 'blocked', model, provider, ...attempt.block }
+      : { type: 'error', model, provider, reason: attempt.skip ?? 'réponse vide ou illisible' });
+  }
+
+  const now = Date.now();
+  if (blockedUntil(GEMMA_MODEL) > now) {
+    const soonest = Math.min(...Object.values(state.models).map(({ blocked_until: until }) => until ?? 0).filter((until) => until > now));
+    const time = new Date(soonest).toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit' });
+    return chatError(`Quotas gratuits atteints. L’IA revient vers ${time}.`, 429, origin, {
+      'Retry-After': String(Math.ceil((soonest - now) / 1000)), 'Access-Control-Expose-Headers': 'Retry-After',
+    });
+  }
+  try {
+    const { reasoning_effort: _effort, ...gemma } = completion;
+    const upstream = await env.AI.run(GEMMA_MODEL, gemma, { returnRawResponse: true });
+    const result = await upstream.json().catch(() => null);
+    if (!upstream.ok) {
+      const code = Number(result?.internalCode ?? result?.errors?.[0]?.code);
+      if (code === 3036) {
+        await store.record({ type: 'blocked', model: GEMMA_MODEL, provider: 'cloudflare', until: nextReset('cloudflare', now), reason: 'quota du jour atteint' });
+      }
+      return chatUpstreamError(upstream.status, code, upstream.headers.get('Retry-After'), origin);
+    }
+    const answer = chatAnswer(result, GEMMA_MODEL);
+    if (!answer) return chatUpstreamError(503, undefined, '', origin);
+    await store.record({ type: 'success', model: GEMMA_MODEL, provider: 'cloudflare', ...tokensOf(answer) });
+    return answerStream(answer, origin);
+  } catch {
+    return chatUpstreamError(503, undefined, '', origin);
+  }
 }
 
 async function chatCompletion(request, env, origin) {
@@ -281,8 +452,9 @@ async function chatCompletion(request, env, origin) {
   const store = usageStore(env);
   const state = await store.state();
   const blockedUntil = (id) => state?.models?.[id]?.blocked_until ?? 0;
-  const { imageCount, ...completion } = params;
+  const { imageCount, stream, ...completion } = params;
   const engines = engineChain(env, state, imageCount).filter(({ id }) => blockedUntil(id) <= Date.now());
+  if (stream) return streamCompletion({ env, origin, completion, engines, store, state });
   // Groq puis Gemini, dans un budget borné : Gemma garde de quoi répondre avant l'app.
   const deadline = Date.now() + CHAIN_BUDGET_MS;
   // Les rédactions longues peuvent demander 8 000 jetons. Laisser 2 ms par jeton à ce débit.

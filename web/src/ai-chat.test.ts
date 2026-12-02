@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { pacificDay, readAiUsage, recordAiUsage, saveDailyLimit } from './ai-budget';
-import { applyChatProposal, askAssistant, chatStarters, MAX_CHAT_MESSAGE, type ChatProposal } from './ai-chat';
+import { applyChatProposal, askAssistant, chatStarters, MAX_CHAT_MESSAGE, streamReplyText, type ChatProposal } from './ai-chat';
 import { createChatLink, MAX_CHAT_ATTACHMENTS, type ChatAttachment } from './ai-chat-attachments';
 import { saveProjectAiBrief } from './ai-context';
 import { AiCancelled, DEFAULT_AI_ENDPOINT, DEFAULT_AI_MODEL, GEMINI_AI_ENDPOINT, localToday, resetAiFallbackMemory, saveGoogleAiConsent, type AiSettings } from './ai-suggest';
@@ -150,6 +150,23 @@ describe('pièces jointes de la conversation', () => {
       { type: 'image_url', image_url: { url: 'data:image/png;base64,UE5H' } },
       { type: 'file', file: { filename: 'guide.pdf', file_data: 'data:application/pdf;base64,JVBERi0=' } },
     ]);
+  });
+
+  test('deux images au plus et un PDF au plus par message, le reste reste lisible mais non envoyé', async () => {
+    mockState();
+    const images: ChatAttachment[] = ['a', 'b', 'c'].map((id) => ({ id, name: `${id}.png`, kind: 'image', file: new Blob(['PNG'], { type: 'image/png' }) }));
+    const calls = stubAi(json({ reply: 'Vu.' }));
+    const result = await ask({ text: '', attachments: images });
+    const parts = user(calls[0]) as unknown as { type: string }[];
+    expect(parts.filter(({ type }) => type === 'image_url')).toHaveLength(2);
+    expect(result.unreadAttachmentIds).toEqual(['c']);
+    expect(result.notice).toMatch(/Deux images au plus/);
+
+    const pdfs: ChatAttachment[] = ['un', 'deux'].map((id) => ({ id, name: `${id}.pdf`, kind: 'pdf', file: new Blob(['%PDF-'], { type: 'application/pdf' }) }));
+    stubAi(json({ reply: 'Vu.' }));
+    const second = await ask({ text: '', attachments: pdfs });
+    expect(second.unreadAttachmentIds).toEqual(['deux']);
+    expect(second.notice).toMatch(/Un PDF au plus/);
   });
 
   test('sans clé, convertit le PDF une fois et ne transmet au modèle que son extrait et l’image', async () => {
@@ -1105,18 +1122,28 @@ describe('réponse du modèle', () => {
   });
 
   test.each([
-    ['JSON coupé', '{"reply":"Bonjour","actions":[{"kind":"create_task","title":"Acheter'],
-    ['retour à la ligne brut', '{"reply":"Bonjour\nà toi"}'],
-    ['virgule finale', '{"reply":"Bonjour",}'],
-    ['deux objets', '{"reply":"Un"}\n{"reply":"Deux"}'],
-    ['clôture cassée', '```json\n{"reply":"Bonjour",\n``'],
-    ['prose puis JSON coupé', 'Voici : {"actions":[{"kind":"create_task"'],
-    ['protocole sous une autre clé', '{"resultat":{"reply":"Bonjour"}}'],
-  ])('JSON mal formé : un message d’échec, rien du protocole, hors de l’historique : %s', async (_name, content) => {
+    ['JSON coupé', '{"reply":"Bonjour","actions":[{"kind":"create_task","title":"Acheter', true],
+    ['retour à la ligne brut', '{"reply":"Bonjour\nà toi"}', true],
+    ['virgule finale', '{"reply":"Bonjour",}', true],
+    ['deux objets', '{"reply":"Un"}\n{"reply":"Deux"}', true],
+    ['clôture cassée', '```json\n{"reply":"Bonjour",\n``', true],
+    ['prose puis JSON coupé', 'Voici : {"actions":[{"kind":"create_task"', false],
+    ['protocole sous une autre clé', '{"resultat":{"reply":"Bonjour"}}', false],
+  ])('JSON mal formé : une réparation au plus, puis un message d’échec : %s', async (_name, content, repairs) => {
     mockState({ tasks: [task('t1')] });
-    const calls = stubAi(content);
+    // La réparation reçoit la même réponse cassée : elle échoue aussi, sans boucle.
+    const calls = stubAi(content, content);
     expect(await ask()).toEqual({ reply: 'Réponse IA mal formée : reformule ta demande.', notice: '', tasks: [], documents: [], proposals: [], usedAi: false });
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(repairs ? 2 : 1);
+  });
+
+  test('répare un objet JSON tronqué avec un seul appel de secours', async () => {
+    mockState();
+    const calls = stubAi('{"reply":"Bonjour', json({ reply: 'Bonjour réparé.' }));
+    expect((await ask()).reply).toBe('Bonjour réparé.');
+    expect(calls).toHaveLength(2);
+    expect(system(calls[1])).toMatch(/objet JSON unique/);
+    expect(user(calls[1])).toBe('{"reply":"Bonjour');
   });
 
   test.each([
@@ -2281,5 +2308,16 @@ describe('application des propositions, sur la vraie API', () => {
 
   test('un autre refus du serveur garde son message', async () => {
     await expect(applyChatProposal({ ...newTask, project_id: 'inconnu' })).rejects.toThrow('projet introuvable');
+  });
+});
+
+describe('aperçu du flux', () => {
+  test('n’extrait que la valeur de reply, même incomplète ou échappée', () => {
+    expect(streamReplyText('{"reply":"Bon')).toBe('Bon');
+    expect(streamReplyText('{"reply":"Bonjour","actions":[]}')).toBe('Bonjour');
+    expect(streamReplyText('{"reply":"Ligne\\nDeux')).toBe('Ligne\nDeux');
+    expect(streamReplyText('{"actions":[]}')).toBe('');
+    expect(streamReplyText('{"reply":"Fin\\')).toBe('Fin');
+    expect(streamReplyText('prose sans protocole')).toBe('');
   });
 });

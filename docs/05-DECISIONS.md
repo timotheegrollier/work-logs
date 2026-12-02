@@ -4272,3 +4272,44 @@ Le Worker ajoute Qwen 3.8 27B après les deux GPT-OSS pour le texte. Les demande
 jusqu’à trois images l’essaient directement. Le passage au modèle suivant est borné même
 si le premier a déjà envoyé ses en-têtes et tarde à finir. Les limites Groq connues sont lues
 dans les réponses et les refus. [Quotas Groq](https://console.groq.com/docs/rate-limits).
+
+## 105. Streaming SSE, JSON par fournisseur et pièces jointes allégées — 2026-12-01
+
+**Le flux ne concerne que l’assistant.** Les gestes courts (suggestion, relecture, résumé)
+gardent une réponse complète : leur résultat n’a pas besoin d’un aperçu, et un flux
+compliquerait leur repli. L’assistant demande `stream: true` ; chaque fournisseur direct est lu
+en SSE par `web/src/ai-stream.ts`, le Worker recopie le flux Groq/Gemini et Gemma répond en un
+seul événement suivi de `[DONE]`. Si un fournisseur ignore `stream` et rend du JSON, le même
+chemin le lit sans changer le contrat.
+
+**Pas de bascule après le premier morceau.** Une erreur avant les en-têtes laisse la chaîne
+habituelle essayer le modèle suivant. Après le premier morceau, relancer un autre modèle
+mélangerait deux réponses dans la même bulle : le flux se termine par une erreur SSE et
+l’app affiche un message. L’aperçu ne rend que la valeur de `reply` extraite au fil de l’eau,
+jamais la structure JSON ni les champs d’action ; il disparaît à la réponse complète.
+
+**Un `stream` refusé ne se redemande pas.** Un 400/422 sur le paramètre `stream` (hors clé
+refusée, traitée avant) fait repartir la même demande une seule fois sans flux : le texte part
+entier, sans aperçu, plutôt que pas du tout. Le fournisseur et le modèle refusants sont retenus
+(`streamRefused`, effacé avec `resetAiFallbackMemory`), comme `reasoning_effort` : les appels
+suivants ne paient plus une requête condamnée.
+
+**Consignes JSON par fournisseur, réparation unique.** `providerJsonSuffix()` ajoute une ligne
+courte au prompt JSON : Qwen ne doit pas montrer sa réflexion, Gemini éviter les blocs de code,
+Groq et OpenRouter le texte autour. Gemini natif reçoit en plus `responseMimeType:
+application/json`. Si un objet a commencé mais n’est pas du JSON valide, un seul appel de
+réparation (sans flux, budget minimal) tente de le terminer ; s’il échoue, le message d’origine
+reste. Un objet JSON valide sans clé du protocole reste une réponse en prose : le réparer
+changerait son sens.
+
+**Pièces jointes.** Les images sont réduites localement à 1 024 px de côté et réencodées en
+WebP qualité 0,8 au-delà de 400 Kio ou de 1 024 px ; si le navigateur n’a ni décodeur ni canvas,
+l’original part inchangé. Un message transmet au plus 2 images et 1 PDF binaire, les suivants
+restant joints mais marqués « non lu » avec une note. Sans clé, le PDF continue d’être converti
+en extrait texte par le Worker : c’est le chemin le moins coûteux. Aucune dépendance, aucun
+nouveau destinataire : la compression est sur l’appareil, le flux va au même fournisseur.
+
+**Validation.** `ai-stream.test.ts` (découpage, erreurs, flux coupé), `ai-suggest.test.ts`
+(requête `stream`, aperçu, repli JSON, refus du flux, suffixes), `ai-chat.test.ts` (aperçu, réparation unique,
+plafonds), `AiChat.test.tsx` (bulle live remplacée), `image-compress.test.ts`,
+`oauth-proxy/worker.test.mjs` (flux Groq, repli Gemma, validation de `stream`).

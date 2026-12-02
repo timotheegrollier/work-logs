@@ -303,6 +303,18 @@ function groqLimits(headers) {
  * `temperature` n'est pas transmise : Gemini 3.6+ l'ignore et la refusera bientôt.
  */
 export async function askEngine(engine, params, key, now, timeoutMs = CHAIN_BUDGET_MS) {
+  return engineAttempt(engine, params, key, now, timeoutMs, false);
+}
+
+/**
+ * Même essai, mais le corps SSE reste à lire par l'appelant. Une réponse JSON
+ * (fournisseur qui ignore `stream`) revient en `result`, comme sans flux.
+ */
+export async function askEngineStream(engine, params, key, now, timeoutMs = CHAIN_BUDGET_MS) {
+  return engineAttempt(engine, params, key, now, timeoutMs, true);
+}
+
+async function engineAttempt(engine, params, key, now, timeoutMs = CHAIN_BUDGET_MS, stream = false) {
   const { name, product, url } = PROVIDERS[engine.provider];
   const google = engine.provider === 'google';
   const qwen = engine.id === QWEN_MODEL;
@@ -323,12 +335,16 @@ export async function askEngine(engine, params, key, now, timeoutMs = CHAIN_BUDG
         reasoning_effort: effort,
         ...(qwen && effort !== 'none' && { reasoning_format: 'hidden' }),
         ...(params.response_format && { response_format: params.response_format }),
+        ...(stream && { stream: true }),
       }),
       signal,
     });
-    body = await response.json().catch(() => null);
-    // Le flux peut se couper après les en-têtes. Son AbortError cache alors la cause du délai.
-    signal.throwIfAborted();
+    // En flux, le corps se lit après les en-têtes : ne pas le consommer ici.
+    if (!stream || !response.ok) {
+      body = await response.json().catch(() => null);
+      // Le flux peut se couper après les en-têtes. Son AbortError cache alors la cause du délai.
+      signal.throwIfAborted();
+    }
   } catch (error) {
     // Trop lent : 5 min, puis 10, 20… pour qu'une seule demande paie l'attente de temps en temps.
     if (signal.aborted || error?.name === 'TimeoutError') return { block: { backoff: SLOW_BACKOFF, reason: `${name} trop lent (plus de ${Math.round(timeoutMs / 1000)} s)` } };
@@ -338,7 +354,16 @@ export async function askEngine(engine, params, key, now, timeoutMs = CHAIN_BUDG
   // Code HTTP et statut du fournisseur (« 503 UNAVAILABLE ») : affichés tels quels dans les quotas.
   const status = String(error?.status ?? '').match(/^[A-Z_]{1,40}$/)?.[0];
   const code = `${response.status}${status ? ` ${status}` : ''}`;
-  if (response.ok) return { result: body, ...(!google && { limits: groqLimits(response.headers) }) };
+  if (response.ok) {
+    if (!stream) return { result: body, ...(!google && { limits: groqLimits(response.headers) }) };
+    const limits = !google ? groqLimits(response.headers) : undefined;
+    if (response.body && /text\/event-stream/i.test(response.headers.get('content-type') ?? '')) {
+      return { response, ...(limits && { limits }) };
+    }
+    body = await response.json().catch(() => null);
+    if (body) return { result: body, ...(limits && { limits }) };
+    return { block: { backoff: DOWN_BACKOFF, reason: `${name} flux illisible` } };
+  }
   if (response.status === 429) {
     if (!google) {
       const refusal = rateRefusal(response.headers, body);

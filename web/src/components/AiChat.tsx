@@ -346,18 +346,21 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
           activity.push(step);
           setProgress((current) => ({ ...current, [id]: step }));
         },
+        onPartial: (text) => {
+          if (isCurrent()) patch({ live: text });
+        },
       });
       if (isCurrent()) {
         updateSession(sessionId, (current) => ({
           ...current,
           ...(!current.title && title && { title }),
           turns: current.turns.map((turn) => turn.id === id
-            ? { ...turn, answer: { ...answer, ...(activity.length && { activity }), proposals: proposals.map((proposal) => ({ proposal, status: 'open' })) } }
+            ? { ...turn, live: undefined, answer: { ...answer, ...(activity.length && { activity }), proposals: proposals.map((proposal) => ({ proposal, status: 'open' })) } }
             : turn),
         }));
       }
     } catch (cause) {
-      if (isCurrent()) patch(cause instanceof AiCancelled ? { stopped: true } : { error: (cause as Error).message || 'La demande à l’assistant a échoué.' });
+      if (isCurrent()) patch(cause instanceof AiCancelled ? { stopped: true, live: undefined } : { error: (cause as Error).message || 'La demande à l’assistant a échoué.', live: undefined });
     } finally {
       if (isCurrent()) {
         requests.current.delete(sessionId);
@@ -371,7 +374,7 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
     requests.current.delete(sessionId);
     running.controller.abort();
     clearProgress(running.turnId);
-    onTurns(sessionId, (current) => current.map((turn) => turn.id === running.turnId ? { ...turn, stopped: true } : turn));
+    onTurns(sessionId, (current) => current.map((turn) => turn.id === running.turnId ? { ...turn, stopped: true, live: undefined } : turn));
   };
   const selectConversation = (id: number) => {
     if (id === active.id && !mobileSidebar) {
@@ -747,10 +750,15 @@ function ChatPane({
                   </div>
                   <div className="ai-chat-answer" ref={latest ? lastAnswerRef : undefined}>
                     <div className="ai-chat-answer-header"><ChatMark /><span>Assistant</span></div>
-                    {latest && busy && !answer && <div className="ai-chat-working" role="status">
-                      <span className="ai-chat-dots" aria-hidden="true"><i /><i /><i /></span>
-                      <span className="ai-chat-working-label" key={progress}>{progress ?? 'L’assistant cherche et prépare sa réponse…'}</span>
-                    </div>}
+                    {latest && busy && !answer && (turn.live
+                      ? <div className="ai-chat-live">
+                        <p>{turn.live}</p>
+                        <span className="ai-chat-live-caret" aria-hidden="true" />
+                      </div>
+                      : <div className="ai-chat-working" role="status">
+                        <span className="ai-chat-dots" aria-hidden="true"><i /><i /><i /></span>
+                        <span className="ai-chat-working-label" key={progress}>{progress ?? 'L’assistant cherche et prépare sa réponse…'}</span>
+                      </div>)}
                     {(turn.error || turn.stopped) && (
                       <div className="ai-chat-error">
                         {turn.error ? <p className="error" role="alert">{turn.error}</p> : <p className="ai-hint">Demande arrêtée.</p>}

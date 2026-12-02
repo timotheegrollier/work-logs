@@ -9264,6 +9264,28 @@ button.lane-name:hover {
   color: transparent;
   animation: ai-chat-rise .3s var(--ease) both, ai-shimmer 2.2s linear infinite;
 }
+/* Aperçu du flux : le texte seul, sans la structure JSON, avec un curseur qui bat. */
+.ai-chat-live {
+  position: relative;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.ai-chat-live p { margin: 0; white-space: pre-wrap; }
+.ai-chat-live-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: -0.16em;
+  background: currentColor;
+  animation: ai-chat-caret 1s steps(1) infinite;
+}
+@keyframes ai-chat-caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ai-chat-live-caret { animation: none; }
+}
 @media (prefers-reduced-motion: reduce) {
   .ai-chat-suggestions li,
   .ai-chat-turn.is-latest :is(.ai-chat-user, .ai-chat-reply > *, .ai-chat-question, .ai-chat-results, .ai-chat-proposal-group, .ai-chat-reply-actions, .ai-chat-answer > .notice),

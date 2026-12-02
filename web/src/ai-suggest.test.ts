@@ -59,6 +59,7 @@ import {
   GEMINI_DEFAULT_MODEL,
   GEMINI_FALLBACK_MODELS,
   postChatCompletions,
+  providerJsonSuffix,
   resetAiFallbackMemory,
 } from './ai-suggest';
 
@@ -2176,5 +2177,79 @@ describe('contexte borné à l’envoi', () => {
     expect(prompt.user.length).toBeLessThan(4200);
     expect(prompt.user).toContain('- [ ] Case numéro 0\n');
     expect(prompt.user).toContain('- [ ] Case numéro 2999');
+  });
+});
+
+describe('flux SSE et consignes JSON par fournisseur', () => {
+  test('lit le flux SSE et rend le texte accumulé, morceau par morceau', async () => {
+    const chunks = [
+      'data: {"model":"modele-flux","choices":[{"delta":{"content":"Bon"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"jour"},"finish_reason":"stop"}],"usage":{"total_tokens":9}}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    let index = 0;
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(JSON.parse(init.body as string).stream).toBe(true);
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (index >= chunks.length) return controller.close();
+          controller.enqueue(new TextEncoder().encode(chunks[index++]));
+        },
+      }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const seen: string[] = [];
+    const result = await postChatCompletions({ endpoint: 'https://ia.example/v1', model: 'flux', key: 'cle', profile: '' }, 'test', 'Consignes', 'Demande', 100, 1000, {
+      only: true, stream: true, onDelta: (text) => seen.push(text),
+    });
+    expect(result).toBe('Bonjour');
+    expect(seen).toEqual(['Bon', 'Bonjour']);
+    expect(readAiUsage().requests).toBe(1);
+  });
+
+  test('si le fournisseur ignore le flux, la réponse JSON complète reste lue', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: 'Complet' }, finish_reason: 'stop' }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(postChatCompletions({ endpoint: 'https://ia.example/v1', model: 'flux', key: 'cle', profile: '' }, 'test', 'Consignes', 'Demande', 100, 1000, {
+      only: true, stream: true, onDelta: () => { throw new Error('aucun aperçu attendu'); },
+    })).resolves.toBe('Complet');
+  });
+
+  test('un fournisseur qui refuse le flux : la demande repart une fois sans lui, puis sans le redemander', async () => {
+    const json = (content: string) => new Response(JSON.stringify({
+      choices: [{ message: { content }, finish_reason: 'stop' }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: 'stream n’est pas pris en charge' } }), { status: 422, headers: { 'Content-Type': 'application/json' } }))
+      .mockImplementation(async () => json('Complet'));
+    vi.stubGlobal('fetch', fetch);
+    const seen: string[] = [];
+    const options = { only: true, stream: true, onDelta: (text: string) => seen.push(text) };
+    const refusant = { endpoint: 'https://refus.example/v1', model: 'sans-flux', key: 'cle', profile: '' };
+    await expect(postChatCompletions(refusant, 'test', 'Consignes', 'Demande', 100, 1000, options)).resolves.toBe('Complet');
+    expect(seen).toEqual([]);
+    expect(JSON.parse(fetch.mock.calls[0][1]?.body as string).stream).toBe(true);
+    expect(JSON.parse(fetch.mock.calls[1][1]?.body as string).stream).toBeUndefined();
+    await expect(postChatCompletions(refusant, 'test', 'Consignes', 'Demande', 100, 1000, options)).resolves.toBe('Complet');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(fetch.mock.calls[2][1]?.body as string).stream).toBeUndefined();
+  });
+
+  test('la consigne JSON change selon le fournisseur', () => {
+    expect(providerJsonSuffix(GROQ_AI_ENDPOINT, GROQ_DEFAULT_MODEL)).toMatch(/avant ou après/);
+    expect(providerJsonSuffix(GEMINI_AI_ENDPOINT, 'gemini-flash-latest')).toMatch(/bloc de code/);
+    expect(providerJsonSuffix('https://ia.example/v1', 'qwen3-32b')).toMatch(/réflexion/);
+    expect(providerJsonSuffix(OPENROUTER_AI_ENDPOINT, 'openrouter/free')).toMatch(/Markdown/);
+  });
+
+  test('le suffixe du fournisseur part avec la consigne système', async () => {
+    const fetch = vi.fn(async () => aiResponse('{"reply":"OK"}'));
+    vi.stubGlobal('fetch', fetch);
+    await postChatCompletions({ ...settings, endpoint: GROQ_AI_ENDPOINT, model: GROQ_DEFAULT_MODEL, key: 'gsk_test' }, 'test', 'Consignes', 'Demande', 200, 1000, {
+      json: true, only: true, effort: 'low',
+    });
+    expect(bodyOf(fetch.mock.calls[0]).messages[0].content).toContain('sans texte avant ou après');
   });
 });

@@ -1,4 +1,5 @@
 import { extensionOf, fileFamily, imageMime, looksLikePdf, previewKind } from './file-preview';
+import { compressChatImage } from './image-compress';
 import { imageSize } from './image-size';
 import { decodeText } from './text-codec';
 
@@ -110,7 +111,9 @@ export async function readChatAttachment(file: File): Promise<ChatAttachment> {
     // Les métadonnées JPEG peuvent précéder le segment qui indique ses dimensions.
     const size = imageSize(raster === 'image/jpeg' ? new Uint8Array(await file.arrayBuffer()) : head);
     if (!size?.width || !size.height || size.width * size.height > MAX_IMAGE_PIXELS) return opaque();
-    return { id: attachmentId(), kind: 'image', name, file: file.slice(0, file.size, raster) };
+    // Le nom est conservé ; seul le contenu et le type changent si l'image est réduite.
+    const source = new File([file], name, { type: raster });
+    return { id: attachmentId(), kind: 'image', name, file: await compressChatImage(source, size) };
   }
 
   const excel = extensionOf(file.name) === 'xlsx' || file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';

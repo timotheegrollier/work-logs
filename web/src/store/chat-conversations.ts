@@ -16,6 +16,8 @@ export interface ChatTurn {
   question: string;
   attachments?: ChatAttachment[];
   answer?: Omit<ChatAnswer, 'proposals' | 'conversationTitle'> & { proposals: ChatProposalItem[] };
+  /** Aperçu du flux en cours ; effacé dès que la réponse complète arrive. */
+  live?: string;
   error?: string;
   stopped?: boolean;
 }
@@ -37,13 +39,15 @@ const table = 'conversations';
 const database = createIndexedDbDatabase({ name: 'worklogs-assistant', version: 1, stores: { [table]: 'storageId' } });
 
 function restoreTurn(turn: ChatTurn): ChatTurn {
-  if (!turn.answer) return turn.error || turn.stopped ? turn : { ...turn, stopped: true };
-  const proposals = turn.answer.proposals.map((item): ChatProposalItem => {
+  // Un aperçu de flux n’a de sens que pendant la requête : une session rouverte ne le rejoue pas.
+  const { live: _live, ...saved } = turn;
+  if (!saved.answer) return saved.error || saved.stopped ? saved : { ...saved, stopped: true };
+  const proposals = saved.answer.proposals.map((item): ChatProposalItem => {
     if (item.status !== 'applying') return item;
     if (!item.since) return { ...item, status: 'open' };
     return { ...item, status: 'failed', error: 'L’enregistrement a été interrompu. Réessaie pour vérifier la proposition.' };
   });
-  return { ...turn, answer: { ...turn.answer, proposals } };
+  return { ...saved, answer: { ...saved.answer, proposals } };
 }
 
 export async function readChatConversations(): Promise<ChatSession[]> {

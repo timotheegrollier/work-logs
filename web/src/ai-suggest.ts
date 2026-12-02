@@ -5,6 +5,7 @@
 
 import { deviceCompletion, isLocalAiEndpoint, readDeviceAiStatus } from './ai-device';
 import { announceAiModel } from './ai-status';
+import { readOpenAiStream } from './ai-stream';
 import { WORKLOGS_AI_ENDPOINT, isFollowed, type EntrySummary, type FollowUp, type FollowUpChecklistChange, type FollowUpReportDraft, type FollowUpSource, type Priority, type Project, type Status, type Task } from './lib';
 
 export interface AiSettings {
@@ -428,13 +429,16 @@ const PREFERRED_MS = 10 * 60_000;
 let preferred: { chosen: string; model: string; until: number } | null = null;
 /** Modèles qui ont répondu 400 au paramètre `reasoning_effort` : il ne leur est plus envoyé. */
 const effortRefused = new Set<string>();
+/** Fournisseurs qui ont refusé `stream` (400/422) : il ne leur est plus demandé. */
+const streamRefused = new Set<string>();
 /** Refus du Worker retenu jusqu'à son `Retry-After`, avec son motif à réafficher. */
 const anonymousCooldowns = new Map<string, { until: number; message: string }>();
 
-/** Pour les tests : oublie le secours mémorisé et les refus de `reasoning_effort`. */
+/** Pour les tests : oublie le secours mémorisé et les refus de `reasoning_effort` et de `stream`. */
 export function resetAiFallbackMemory(): void {
   preferred = null;
   effortRefused.clear();
+  streamRefused.clear();
   anonymousCooldowns.clear();
 }
 
@@ -519,6 +523,25 @@ interface CompletionOptions {
   json?: boolean;
   media?: readonly AiMediaInput[];
   onUrlsRead?: (urls: string[]) => void;
+  /** Flux SSE : l'assistant affiche la réponse pendant qu'elle arrive. */
+  stream?: boolean;
+  /** Texte accumulé du flux, pour l'aperçu (jamais le morceau seul). */
+  onDelta?: (content: string) => void;
+}
+
+/**
+ * Chaque fournisseur suit différemment la consigne « objet JSON » : la variante
+ * évite le raisonnement apparent chez Qwen et les blocs Markdown chez Gemini.
+ * Le suffixe reste court : il part à chaque appel JSON, y compris en flux.
+ */
+export function providerJsonSuffix(endpoint: string, model: string): string {
+  const url = endpoint.trim();
+  const id = model.trim().toLowerCase();
+  if (id.includes('qwen')) return 'Format : un objet JSON valide uniquement, sans réflexion ni texte autour.';
+  if (GEMINI_ENDPOINT.test(url)) return 'Format : un objet JSON valide uniquement, sans bloc de code ni commentaire.';
+  if (url === GROQ_AI_ENDPOINT) return 'Format : un objet JSON valide uniquement, sans texte avant ou après.';
+  if (/openrouter\.ai/i.test(url)) return 'Format : un objet JSON valide uniquement, sans texte autour ni balises Markdown.';
+  return 'Format : un objet JSON valide uniquement, sans texte autour.';
 }
 
 function chatMedia({ name, mimeType, data }: AiMediaInput) {
@@ -754,6 +777,11 @@ async function postReserved(
   const { effort, media = [], onUrlsRead, json } = options;
   const hasPdf = media.some(({ mimeType }) => mimeType === 'application/pdf');
   const native = gemini && (onUrlsRead || hasPdf);
+  // La consigne générique du prompt reste ; ce suffixe précise seulement le format attendu.
+  const instructions = json ? `${system}\n${providerJsonSuffix(settings.endpoint, model)}` : system;
+  // Un flux déjà refusé par ce fournisseur ne se redemande pas : chaque appel
+  // perdrait une requête avant de repartir sans aperçu.
+  const streaming = Boolean(options.stream && options.onDelta && !native && !streamRefused.has(`${endpoint} ${model}`));
   // « none » coupe la réflexion des 2.5 Flash ; 2.5 Pro ne la coupe pas, « minimal » la réduit.
   const reasoning = (!gemini && !anonymous && !groqText) || native || !effort || effortRefused.has(model) ? undefined
     : effort === 'minimal' && model.startsWith('gemini-2.5-flash') ? 'none'
@@ -766,9 +794,9 @@ async function postReserved(
   const request = native ? {
     url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.replace(/^models\//, ''))}:generateContent`,
     body: {
-      systemInstruction: { parts: [{ text: system }] },
+      systemInstruction: { parts: [{ text: instructions }] },
       contents: [{ role: 'user', parts: [{ text: user }, ...media.map(({ mimeType, data }) => ({ inlineData: { mimeType, data } }))] }],
-      generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens },
+      generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens, ...(json && { responseMimeType: 'application/json' }) },
       ...(onUrlsRead && { tools: [{ url_context: {} }] }),
     },
   } : {
@@ -776,11 +804,12 @@ async function postReserved(
     body: {
       model,
       messages: [
-        { role: 'system', content: system },
+        { role: 'system', content: instructions },
         { role: 'user', content: media.length ? [{ type: 'text', text: user }, ...media.map(chatMedia)] : user },
       ],
       temperature: 0.4,
       max_tokens: maxTokens,
+      ...(streaming && { stream: true }),
       ...(reasoning && { reasoning_effort: reasoning }),
       ...((openRouter || anonymous || groqText) && json && { response_format: { type: 'json_object' } }),
       ...(freeOpenRouter && {
@@ -804,6 +833,7 @@ async function postReserved(
   settings.signal?.addEventListener('abort', stop);
   let res: Response;
   let body;
+  let emitted = false;
   try {
     res = await fetch(request.url, {
       method: 'POST',
@@ -837,15 +867,33 @@ async function postReserved(
     }
     // OpenRouter peut envoyer les en-têtes avant que le modèle ait terminé.
     // Le délai et « Arrêter » couvrent aussi la lecture du corps.
-    body = await res.json().catch((cause: unknown) => {
-      if (controller.signal.aborted) throw cause;
-      return null;
-    });
+    const type = res.headers?.get('content-type') ?? '';
+    if (res.ok && streaming && res.body && /text\/event-stream/i.test(type)) {
+      const streamed = await readOpenAiStream(res.body, (content) => {
+        emitted = true;
+        options.onDelta?.(content);
+      });
+      body = {
+        model: streamed.model,
+        usage: streamed.usage,
+        error: streamed.error ? { message: streamed.error } : undefined,
+        choices: [{ message: { role: 'assistant', content: streamed.content }, finish_reason: streamed.finish }],
+      };
+      // Un flux interrompu ne se rejoue pas : l'aperçu est déjà affiché.
+      if (emitted && streamed.error) throw new AiError(streamed.error);
+    } else {
+      body = await res.json().catch((cause: unknown) => {
+        if (controller.signal.aborted) throw cause;
+        return null;
+      });
+    }
   } catch (cause) {
     if (cause instanceof AiError) throw cause;
     // Abandon après envoi : le fournisseur a pu traiter la demande.
-    if (controller.signal.aborted) recordAiUsage(estimateTokens(system + user) + mediaTokens, background);
+    if (controller.signal.aborted) recordAiUsage(estimateTokens(instructions + user) + mediaTokens, background);
     if (settings.signal?.aborted) throw new AiCancelled();
+    // Le début est déjà visible : relancer un autre modèle mélangerait deux réponses.
+    if (emitted) throw new AiError('La réponse IA s’est interrompue. Réessaie.');
     // Délai dépassé ≠ hors ligne : le message « injoignable » accusait à tort la connexion.
     if (controller.signal.aborted) throw new AiTryNext(OVERLOADED_MESSAGE, true);
     if (anonymous) throw new AiTryNext(FREE_UNAVAILABLE_MESSAGE);
@@ -862,6 +910,13 @@ async function postReserved(
       if (settings.signal?.aborted) throw new AiCancelled();
       return postReserved(settings, model, key, system, user, maxTokens, timeoutMs, { ...options, effort: undefined }, mediaTokens);
     }
+    // Un fournisseur qui refuse `stream` (400/422) reçoit une fois la demande sans
+    // flux : le texte part entier, sans aperçu, plutôt que pas du tout.
+    if ((res.status === 400 || res.status === 422) && streaming) {
+      streamRefused.add(`${endpoint} ${model}`);
+      if (settings.signal?.aborted) throw new AiCancelled();
+      return postReserved(settings, model, key, system, user, maxTokens, timeoutMs, { ...options, stream: false, onDelta: undefined }, mediaTokens);
+    }
     const message = detail
       ? `Service IA indisponible (${res.status}) : ${detail} — vérifie le modèle et l’endpoint dans ⚙ Paramètres.`
       : `Service IA indisponible (${res.status}) : réessaie plus tard.`;
@@ -872,6 +927,9 @@ async function postReserved(
   const choice = body?.choices?.[0];
   // Une génération interrompue peut contenir du texte partiel et une erreur dans un HTTP 200.
   const generationError = body?.error ?? choice?.error;
+  if (emitted && (generationError || choice?.finish_reason === 'error')) {
+    throw new AiError('La réponse IA s’est interrompue. Réessaie.');
+  }
   if (anonymous && (generationError || choice?.finish_reason === 'error')) {
     if (Number(generationError?.code) === 429) {
       rememberAnonymousLimit(model, res);
@@ -895,7 +953,7 @@ async function postReserved(
     : choice?.message?.content;
   const total = native ? body?.usageMetadata?.totalTokenCount : body?.usage?.total_tokens;
   const finish = native ? candidate?.finishReason : choice?.finish_reason;
-  recordAiUsage(typeof total === 'number' && total > 0 ? total : estimateTokens(system + user + (typeof content === 'string' ? content : '')) + mediaTokens, background);
+  recordAiUsage(typeof total === 'number' && total > 0 ? total : estimateTokens(instructions + user + (typeof content === 'string' ? content : '')) + mediaTokens, background);
   if ((anonymous || groq) && typeof body?.model === 'string') announceAiModel(body.model);
   // Avant le contenu vide : un blocage peut n'avoir aucun texte, et « réessaie » serait faux.
   if (finish === 'content_filter' || finish === 'SAFETY' || body?.promptFeedback?.blockReason) throw new AiTryNext('Réponse IA bloquée par le filtre du fournisseur : reformule ou retire le passage concerné.', false, true, true);

@@ -322,7 +322,7 @@ test('discussion sans clé : réponse OpenAI et modèle fixe avec des paramètre
     origin: DESKTOP,
     headers: { 'CF-Connecting-IP': '192.0.2.17' },
     body: JSON.stringify({
-      model: 'autre-modele', max_tokens: 9000, temperature: 0.25, store: true, stream: true,
+      model: 'autre-modele', max_tokens: 9000, temperature: 0.25, store: true,
       messages: [{ role: 'system', content: 'Réponds en français.', name: 'identifiant' }, ...CHAT_REQUEST.messages],
       response_format: { type: 'json_object', schema: { title: 'Champ ignoré' } },
       tools: [{ type: 'web_search' }], n: 4, metadata: { user: 'identifiant' },
@@ -344,6 +344,57 @@ test('discussion sans clé : réponse OpenAI et modèle fixe avec des paramètre
     },
     options: { returnRawResponse: true },
   }]);
+});
+
+test('discussion en flux : les morceaux du fournisseur arrivent tels quels, puis [DONE]', async () => {
+  const gemma = fakeChatBindings();
+  const env = { ...gemma.env, GROQ_API_KEY: 'gsk-test', AI_USAGE: fakeUsage() };
+  const chunks = [
+    'data: {"model":"openai/gpt-oss-120b","choices":[{"delta":{"content":"Bon"}}]}\n\n',
+    'data: {"choices":[{"delta":{"content":"jour"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":2}}\n\n',
+    'data: [DONE]\n\n',
+  ];
+  let index = 0;
+  const google = stubGemini(() => new Response(new ReadableStream({
+    pull(controller) {
+      if (index >= chunks.length) return controller.close();
+      controller.enqueue(new TextEncoder().encode(chunks[index++]));
+    },
+  }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+  const response = await postChat(env, { body: JSON.stringify({ ...CHAT_REQUEST, stream: true }) });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Content-Type'), /text\/event-stream/);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), PWA);
+  const body = await response.text();
+  assert.match(body, /"content":"Bon"/);
+  assert.match(body, /"content":"jour"/);
+  assert.match(body, /\[DONE\]/);
+  assert.equal(google[0].body.stream, true);
+  assert.equal(google[0].url, 'https://api.groq.com/openai/v1/chat/completions');
+  assert.equal(gemma.calls.length, 0);
+});
+
+test('discussion en flux : un refus avant les en-têtes passe à Gemma, aussi en SSE', async () => {
+  const gemma = fakeChatBindings();
+  const env = { ...gemma.env, GROQ_API_KEY: 'gsk-test' };
+  const google = stubGemini(() => Response.json({ error: { message: 'rate limited', code: 'rate_limit_exceeded' } }, {
+    status: 429, headers: { 'retry-after': '60' },
+  }));
+  const response = await postChat(env, { body: JSON.stringify({ ...CHAT_REQUEST, stream: true }) });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Content-Type'), /text\/event-stream/);
+  const body = await response.text();
+  assert.match(body, /"content":"Bonjour !"/);
+  assert.match(body, /\[DONE\]/);
+  assert.equal(google.length, 3);
+  assert.equal(gemma.calls.length, 1);
+});
+
+test('discussion : un `stream` qui n’est pas un booléen est refusé avant l’inférence', async () => {
+  const { env, calls } = fakeChatBindings();
+  const response = await postChat(env, { body: JSON.stringify({ ...CHAT_REQUEST, stream: 'oui' }) });
+  assert.equal(response.status, 400);
+  assert.deepEqual(calls, []);
 });
 
 test('discussion : préflight pour les mêmes clients WorkLogs que l’extraction PDF', async () => {

@@ -56,6 +56,8 @@ interface ChatInput {
   needsConversationTitle?: boolean;
   attachments?: ChatAttachment[];
   onProgress?: (label: string) => void;
+  /** Texte visible pendant le flux ; vide au début de chaque appel. */
+  onPartial?: (text: string) => void;
 }
 
 export const MAX_CHAT_MESSAGE = 12_000;
@@ -75,6 +77,9 @@ const MAX_OPTIONS = 6;
 const MAX_OPTION = 100;
 const MAX_INITIAL_GOAL = 500;
 const MAX_HISTORY_MESSAGES = 6;
+/** Deux images et un PDF suffisent à une demande : au-delà, le quota part en jetons peu utiles. */
+export const MAX_CHAT_IMAGE_MEDIA = 2;
+export const MAX_CHAT_PDF_MEDIA = 1;
 const MAX_BODY = 8000;
 const MAX_CHECKLIST_ITEMS = 50;
 const MAX_MODEL_CALLS = 4;
@@ -391,6 +396,11 @@ async function prepareChatAttachments(selected: ReturnType<typeof selectChatAtta
   const pdfTimeout = anonymous && supportsBinary && selected.some(({ attachment }) => attachment.kind === 'pdf')
     ? AbortSignal.timeout(PDF_PREPARATION_TIMEOUT_MS) : undefined;
   const pdfSignal = pdfTimeout && settings.signal ? AbortSignal.any([pdfTimeout, settings.signal]) : pdfTimeout;
+  const notice = (text: string) => {
+    if (!context.readingNotices.includes(text)) context.readingNotices.push(text);
+  };
+  let imageMedia = 0;
+  let pdfMedia = 0;
   for (const { attachment, previous } of selected) {
     if (settings.signal?.aborted) throw new AiCancelled();
     const metadata = { name: attachment.name, type: attachment.kind, ...(previous && { previous: true }) };
@@ -424,12 +434,24 @@ async function prepareChatAttachments(selected: ReturnType<typeof selectChatAtta
     if (attachment.kind === 'image' || attachment.kind === 'pdf') {
       if (!supportsBinary) {
         unread();
-        context.readingNotices.push('Le modèle choisi ne lit pas les images ni les PDF dans l’assistant.');
+        notice('Le modèle choisi ne lit pas les images ni les PDF dans l’assistant.');
+        continue;
+      }
+      if (attachment.kind === 'image' && imageMedia >= MAX_CHAT_IMAGE_MEDIA) {
+        unread();
+        notice('Deux images au plus par message pour économiser le quota IA.');
+        continue;
+      }
+      if (attachment.kind === 'pdf' && pdfMedia >= MAX_CHAT_PDF_MEDIA) {
+        unread();
+        notice('Un PDF au plus par message pour économiser le quota IA.');
         continue;
       }
       const { file, name } = attachment;
       media.push({ name, mimeType: file.type, data: toBase64(new Uint8Array(await file.arrayBuffer())) });
       sources.push({ ...metadata, part: media.length });
+      if (attachment.kind === 'image') imageMedia += 1;
+      else pdfMedia += 1;
     } else {
       sources.push({ ...metadata, text: attachment.text, ...(attachment.kind === 'text' && attachment.truncated && { truncated: true }) });
     }
@@ -515,6 +537,20 @@ function replyObject(reply: string, keys: readonly string[] = PROTOCOL_KEYS): Re
     }
   }
   return null;
+}
+
+/** Un objet JSON valide, même sans clé du protocole : dans ce cas il reste de la prose. */
+function isJsonDocument(reply: string): boolean {
+  const text = reply.trim();
+  for (const candidate of [text, /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(text)?.[1] ?? '', text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)]) {
+    try {
+      const value: unknown = JSON.parse(candidate);
+      if (value && typeof value === 'object') return true;
+    } catch {
+      // Candidat suivant.
+    }
+  }
+  return false;
 }
 
 /** Une liste, ou la valeur seule qu'un modèle aurait rendue à sa place. */
@@ -1278,6 +1314,30 @@ function retrievalKey(term: string) {
   return term.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
 }
 
+/**
+ * Texte visible d'un objet JSON encore incomplet : le champ `reply` seul, sans
+ * jamais montrer la structure ni les autres champs. Un échappement coupé en fin
+ * de flux est laissé de côté jusqu'au morceau suivant.
+ */
+export function streamReplyText(raw: string): string {
+  const match = /"reply"\s*:\s*"/.exec(raw);
+  if (!match) return '';
+  let value = '';
+  for (let index = match.index + match[0].length; index < raw.length; index++) {
+    const char = raw[index];
+    if (char === '\\') {
+      if (index + 1 >= raw.length) break;
+      value += char + raw[++index];
+    } else if (char === '"') break;
+    else value += char;
+  }
+  try {
+    return JSON.parse(`"${value}"`);
+  } catch {
+    return value.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+}
+
 /** `history` : les échanges précédents, sans le message en cours. */
 export async function askAssistant(settings: AiSettings, input: ChatInput): Promise<ChatAnswer> {
   const progress = (label: string) => {
@@ -1404,9 +1464,32 @@ export async function askAssistant(settings: AiSettings, input: ChatInput): Prom
     const olderExcerpts = input.history.toReversed().flatMap(({ consultedLinks }) =>
       (consultedLinks ?? []).filter(({ url }) => olderUrls.delete(url)));
     const excerpts = [...context.consultedLinks, ...olderExcerpts];
-    const call = (system: string) => postChatCompletions(settings, 'l’assistant', system,
-      userPrompt(settings, input, context, attachmentSources, excerpts.length ? JSON.stringify(excerpts) : '', searched),
-      focused ? 1536 : 4096, CHAT_TIMEOUT_MS, { effort: focused ? 'low' : 'medium', media, json: true });
+    const call = (system: string) => {
+      input.onPartial?.('');
+      return postChatCompletions(settings, 'l’assistant', system,
+        userPrompt(settings, input, context, attachmentSources, excerpts.length ? JSON.stringify(excerpts) : '', searched),
+        focused ? 1536 : 4096, CHAT_TIMEOUT_MS, {
+          effort: focused ? 'low' : 'medium', media, json: true, stream: true,
+          onDelta: (raw) => input.onPartial?.(streamReplyText(raw)),
+        });
+    };
+    // Un seul appel de secours, seulement pour un objet JSON commencé mais illisible :
+    // une réponse en prose reste une réponse, elle n'a pas à être reformatée.
+    let repaired = false;
+    const repair = async (raw: string): Promise<string | null> => {
+      // Un objet valide mais sans clé du protocole est une réponse en prose, pas du JSON cassé.
+      if (repaired || !/^\s*(?:```(?:json)?\s*)?[{[]/.test(raw) || isJsonDocument(raw)) return null;
+      repaired = true;
+      try {
+        const fixed = await postChatCompletions(settings, 'la réparation',
+          'La réponse précédente devait être un objet JSON unique. Corrige uniquement sa syntaxe et rends cet objet complet, sans rien ajouter ni résumer. Réponds uniquement avec l’objet JSON.',
+          raw.slice(0, 12_000), 2048, CHAT_TIMEOUT_MS, { effort: 'minimal', json: true, only: true });
+        input.onPartial?.('');
+        return replyObject(fixed) ? fixed : null;
+      } catch {
+        return null;
+      }
+    };
     const maxSteps = MAX_MODEL_CALLS - links.modelCalls;
     let conversationTitle: string | undefined;
     let rejectedNotice = '';
@@ -1423,9 +1506,16 @@ export async function askAssistant(settings: AiSettings, input: ChatInput): Prom
         finalStep && 'Dernière étape : réponds avec les résultats disponibles, sans demander de nouvelle lecture.',
       ].filter(Boolean).join('\n');
       if (hasAccess) progress(retryHint ? 'Correction de la proposition écartée…' : step === 1 ? 'Analyse de ta demande…' : 'Analyse des résultats trouvés…');
-      const raw = await call(instructions);
+      let raw = await call(instructions);
       retryHint = '';
-      const response = replyObject(raw);
+      let response = replyObject(raw);
+      if (!response) {
+        const fixed = await repair(raw);
+        if (fixed) {
+          raw = fixed;
+          response = replyObject(fixed);
+        }
+      }
       if (input.needsConversationTitle) conversationTitle = readConversationTitle(response?.conversation_title) ?? conversationTitle;
       const question = readQuestion(response?.question, context.tasks, context.documents);
       if (question || focused) return readAnswer(raw, response, context, shownProject, conversationTitle, question);

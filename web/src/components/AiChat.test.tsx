@@ -67,6 +67,20 @@ function pendingAnswer() {
   }));
   return { resolve: (value: ChatAnswer) => act(async () => resolve(value)), reject: (cause: Error) => act(async () => reject(cause)) };
 }
+/** Une demande qui expose l'aperçu du flux avant sa réponse complète. */
+function streamingAnswer() {
+  let partial!: (text: string) => void;
+  let resolve!: (value: ChatAnswer) => void;
+  ask.mockImplementationOnce((settings, input) => new Promise<ChatAnswer>((done, fail) => {
+    partial = (text) => input.onPartial?.(text);
+    resolve = done;
+    settings.signal?.addEventListener('abort', () => fail(new AiCancelled()));
+  }));
+  return {
+    partial: (text: string) => act(async () => partial(text)),
+    resolve: (value: ChatAnswer) => act(async () => resolve(value)),
+  };
+}
 async function answered(value: ChatAnswer, question = 'Une question') {
   ask.mockResolvedValueOnce(value);
   say(question);
@@ -199,6 +213,19 @@ describe('assistant : conversation', () => {
     expect(field()).toHaveValue('La suivante');
     await pending.resolve(answer());
     expect(chat().queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  test('affiche le texte du flux, puis le remplace par la réponse complète', async () => {
+    render(<Host />);
+    const pending = streamingAnswer();
+    say('Résume la réunion');
+    await waitFor(() => expect(ask).toHaveBeenCalledOnce());
+    await pending.partial('Le compte rendu');
+    expect(log().getByText('Le compte rendu')).toBeInTheDocument();
+    expect(chat().queryByRole('status')).not.toBeInTheDocument();
+    await pending.resolve(answer({ reply: 'Le compte rendu est prêt.' }));
+    expect(await log().findByText('Le compte rendu est prêt.')).toBeInTheDocument();
+    expect(log().queryByText('Le compte rendu')).not.toBeInTheDocument();
   });
 
   test('l’historique ne contient que les échanges où le modèle a répondu', async () => {
