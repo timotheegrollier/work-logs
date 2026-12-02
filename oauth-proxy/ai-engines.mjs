@@ -215,11 +215,13 @@ export function geminiChain(state) {
   return Array.isArray(models) && models.length ? models.map(({ id }) => id) : DEFAULT_GEMINI_CHAIN;
 }
 
-/** Modèles à clé dans l'ordre d'essai : Groq (clé posée), puis Gemini. */
-export function engineChain(env, state, imageCount = 0) {
+/** Groq puis Gemini. Pour une réponse courte, GPT-OSS 20B est le premier choix. */
+export function engineChain(env, state, imageCount = 0, preferFastText = false) {
   const known = new Map((state?.catalog?.models ?? []).map((m) => [m.id, m]));
+  const [large, small, ...others] = FIXED_ENGINES;
+  const groq = preferFastText ? [small, large, ...others] : FIXED_ENGINES;
   return [
-    ...FIXED_ENGINES.filter(({ provider, maxImages }) =>
+    ...groq.filter(({ provider, maxImages }) =>
       env[PROVIDERS[provider].secret] && imageCount <= (maxImages ?? 0)
     ).map(({ maxImages: _maxImages, ...engine }) => ({ version: null, ...engine })),
     ...(env.GEMINI_API_KEY ? geminiChain(state) : []).map((id) => ({
@@ -310,18 +312,19 @@ export async function askEngine(engine, params, key, now, timeoutMs = CHAIN_BUDG
  * Même essai, mais le corps SSE reste à lire par l'appelant. Une réponse JSON
  * (fournisseur qui ignore `stream`) revient en `result`, comme sans flux.
  */
-export async function askEngineStream(engine, params, key, now, timeoutMs = CHAIN_BUDGET_MS) {
-  return engineAttempt(engine, params, key, now, timeoutMs, true);
+export async function askEngineStream(engine, params, key, now, timeoutMs = CHAIN_BUDGET_MS, startupSignal) {
+  return engineAttempt(engine, params, key, now, timeoutMs, true, startupSignal);
 }
 
-async function engineAttempt(engine, params, key, now, timeoutMs = CHAIN_BUDGET_MS, stream = false) {
+async function engineAttempt(engine, params, key, now, timeoutMs = CHAIN_BUDGET_MS, stream = false, startupSignal) {
   const { name, product, url } = PROVIDERS[engine.provider];
   const google = engine.provider === 'google';
   const qwen = engine.id === QWEN_MODEL;
   // Groq refuse « minimal ». GPT-OSS accepte « low », Qwen peut couper sa réflexion.
   const defaultEffort = !params.reasoning_effort || (!google && params.reasoning_effort === 'minimal');
   const effort = defaultEffort ? (qwen ? 'none' : 'low') : params.reasoning_effort;
-  const signal = AbortSignal.timeout(timeoutMs);
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = startupSignal ? AbortSignal.any([startupSignal, timeout]) : timeout;
   let response;
   let body;
   try {
