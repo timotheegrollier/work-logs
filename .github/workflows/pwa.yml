@@ -51,7 +51,7 @@ jobs:
           # Relais de jetons (Cloudflare Worker `oauth-proxy/`) : il détient le secret du
           # client Web, que Google exige à l'échange du code. Absent : flux « jeton » d'une heure.
           VITE_GOOGLE_TOKEN_PROXY: ${{ vars.GOOGLE_TOKEN_PROXY_URL }}
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
