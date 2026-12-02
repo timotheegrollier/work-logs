@@ -581,7 +581,7 @@ describe('espace Google Docs', () => {
     expect(screen.getByRole('textbox', { name: 'Contenu du document' })).toHaveTextContent('Budget');
     expect(localStorage.getItem('worklogs-entry')).toBe('en_budget');
     expect(screen.getByRole('link', { name: /Ouvrir dans Google Docs/ })).toHaveAttribute('href', 'https://docs.google.com/document/d/dossier/edit?tab=tab-1');
-    expect(within(journal()).getAllByRole('button', { name: /Dossier/ })).toHaveLength(1);
+    expect(within(journal()).getAllByRole('button', { name: /^Dossier/ })).toHaveLength(1);
   });
 
   test('filtrer le journal conserve les autres onglets du document et permet leur sélection', async () => {
@@ -589,7 +589,7 @@ describe('espace Google Docs', () => {
     render(<App />);
     await screen.findByRole('tab', { name: /Introduction/ });
     fireEvent.change(screen.getByRole('searchbox', { name: 'Rechercher' }), { target: { value: 'Introduction' } });
-    await waitFor(() => expect(within(journal()).getAllByRole('button', { name: /Dossier/ })).toHaveLength(1));
+    await waitFor(() => expect(within(journal()).getAllByRole('button', { name: /^Dossier/ })).toHaveLength(1));
     fireEvent.click(screen.getByRole('tab', { name: /Budget/ }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Contenu du document' })).toHaveTextContent('Budget'));
     expect(screen.getAllByRole('tab')).toHaveLength(2);

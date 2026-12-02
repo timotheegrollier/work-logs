@@ -177,7 +177,8 @@ export const TaskBoard = memo(function TaskBoard({
       { id: 'open', label: 'À faire · En cours', status: null, tasks: overviewOrder(open, proposal ?? undefined) },
       { id: 'done', label: 'Terminé', status: 'done', tasks: tasks.filter((task) => task.status === 'done') },
     ]
-    : COLUMNS.map((column) => ({ id: column.id, label: column.label, status: column.id, tasks: tasks.filter((task) => task.status === column.id) }));
+    // Épinglées en tête de chaque colonne ; le glisser-déposer garde ses positions.
+    : COLUMNS.map((column) => ({ id: column.id, label: column.label, status: column.id, tasks: tasks.filter((task) => task.status === column.id).sort((a, b) => (b.pinned ?? 0) - (a.pinned ?? 0)) }));
 
   const drop = async (event: React.DragEvent, status: Status, position: number) => {
     event.preventDefault();

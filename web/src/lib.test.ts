@@ -205,7 +205,7 @@ describe('overviewOrder', () => {
   const task = (id: string, extra: Partial<Task>): Task =>
     ({ entry_id: '', progress: 0, id, title: id, status: 'todo', due_date: null, pinned: 0, position: 0, priority: 'normal', project_id: 'p', created_at: '2026-10-01', updated_at: '2026-10-01', documents: [], ...extra });
 
-  test('en cours, en retard, épinglées, priorité, échéance proche, puis l’ordre des colonnes', () => {
+  test('épinglées d’abord, puis en cours, en retard, priorité, échéance proche et ordre des colonnes', () => {
     const tasks = [
       task('late-normal', { position: 5, due_date: '2026-10-01' }),
       task('high-no-due', { position: 4, priority: 'high' }),
@@ -215,7 +215,7 @@ describe('overviewOrder', () => {
       task('normal-first', { position: 1 }),
       task('normal-second', { position: 2 }),
     ];
-    expect(overviewOrder(tasks, undefined, '2026-10-30').map((item) => item.id)).toEqual(['doing-low', 'late-normal', 'pinned-low', 'high-due', 'high-no-due', 'normal-first', 'normal-second']);
+    expect(overviewOrder(tasks, undefined, '2026-10-30').map((item) => item.id)).toEqual(['pinned-low', 'doing-low', 'late-normal', 'high-due', 'high-no-due', 'normal-first', 'normal-second']);
     expect(tasks[0].id).toBe('late-normal');
   });
 

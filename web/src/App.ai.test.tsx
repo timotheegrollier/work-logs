@@ -52,7 +52,7 @@ describe('IA dans les notes : contexte, affinement et actions', () => {
       ],
     });
     render(<App />);
-    fireEvent.click(await within(journal()).findByRole('button', { name: /Réparer la vanne/ }));
+    fireEvent.click(await within(journal()).findByRole('button', { name: /^Réparer la vanne/ }));
     await waitFor(() => expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue('Réparer la vanne'));
     // Cochée puis suivie comme tâche, la note quitte le journal et la sélection avec lui.
     fireEvent.click(screen.getByRole('checkbox', { name: 'Choisir Réparer la vanne pour une fusion' }));

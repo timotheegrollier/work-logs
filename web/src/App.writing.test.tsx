@@ -1119,6 +1119,33 @@ describe('écrire une entrée', () => {
     await waitFor(() => expect(within(journal()).queryByText('Archives')).not.toBeInTheDocument());
   });
 
+  test('épingle une note depuis le journal et la remonte en tête', async () => {
+    const user = userEvent.setup();
+    seedData(api.db, {
+      entries: [
+        { id: 'en_old', title: 'Note ancienne', date: '2026-06-01' },
+        { id: 'en_new', title: 'Note récente', date: '2026-06-02' },
+      ],
+    });
+    render(<App />);
+
+    await user.click(await within(journal()).findByRole('button', { name: 'Épingler Note ancienne' }));
+    await waitFor(() => expect(row(api.db, 'SELECT pinned FROM entries WHERE id=?', 'en_old').pinned).toBe(1));
+
+    // Une section à part, en tête : la note n'apparaît plus dans le fil des dates.
+    const pinned = await within(journal()).findByRole('region', { name: 'Épinglées' });
+    expect(within(pinned).getByText('Note ancienne')).toBeInTheDocument();
+    expect(within(journal()).getAllByText('Note ancienne')).toHaveLength(1);
+    expect(within(pinned).getByRole('button', { name: 'Désépingler Note ancienne' })).toHaveAttribute('aria-pressed', 'true');
+
+    // L'éditeur de la note dit son état et permet de la relâcher.
+    await user.click(within(pinned).getByText('Note ancienne'));
+    await waitFor(() => expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue('Note ancienne'));
+    await user.click(await screen.findByRole('button', { name: /Épinglée/ }));
+    await waitFor(() => expect(row(api.db, 'SELECT pinned FROM entries WHERE id=?', 'en_old').pinned).toBe(0));
+    await waitFor(() => expect(within(journal()).queryByRole('region', { name: 'Épinglées' })).not.toBeInTheDocument());
+  });
+
   test('ouvre l’aperçu d’une pièce jointe sans la télécharger', async () => {
     const user = userEvent.setup();
     seedData(api.db, { entries: [{ id: 'en_pj', title: 'Avec aperçu' }] });

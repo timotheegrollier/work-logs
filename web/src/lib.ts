@@ -150,6 +150,8 @@ export interface EntrySummary {
   category_id?: string | null;
   /** 1 = rangée dans les archives (masquée du journal, sans rien détruire). */
   archived: 0 | 1;
+  /** 1 = épinglée : remonte en tête du journal et reste visible. */
+  pinned?: 0 | 1;
   /** `procedure` = mode d'emploi du projet, rassemblé dans le panneau Procédures. */
   kind: 'note' | 'procedure';
   status?: Status;
@@ -230,6 +232,7 @@ export interface Entry {
   project_id: string | null;
   category_id?: string | null;
   archived: 0 | 1;
+  pinned?: 0 | 1;
   kind: 'note' | 'procedure';
   status?: Status;
   task?: TaskMetadata | null;
@@ -806,8 +809,8 @@ export const TASK_VIEWS: { id: TaskView; label: string; icon?: string; hint: str
 export const taskViewMatch = (view: TaskView) => TASK_VIEWS.find((candidate) => candidate.id === view)!.match;
 
 /**
- * Ordre de la liste de « Tout » : ce qu'on fait (en cours), ce qui est en retard, ce qu'on a
- * épinglé, puis la priorité, l'échéance la plus proche et enfin l'ordre des colonnes. Une
+ * Ordre de la liste de « Tout » : les épinglées d'abord, puis ce qu'on fait (en cours), ce qui
+ * est en retard, la priorité, l'échéance la plus proche et enfin l'ordre des colonnes. Une
  * proposition IA ouverte prend la place de la priorité enregistrée et son rang départage
  * avant l'échéance.
  */
@@ -816,9 +819,9 @@ export function overviewOrder(tasks: Task[], proposal?: Map<string, { priority: 
   return [...tasks].sort((a, b) => {
     const pa = proposal?.get(a.id);
     const pb = proposal?.get(b.id);
-    return Number(b.status === 'doing') - Number(a.status === 'doing')
+    return (b.pinned ?? 0) - (a.pinned ?? 0)
+      || Number(b.status === 'doing') - Number(a.status === 'doing')
       || Number(isOverdue(b, today)) - Number(isOverdue(a, today))
-      || b.pinned - a.pinned
       || PRIORITY_RANK[pa?.priority ?? a.priority] - PRIORITY_RANK[pb?.priority ?? b.priority]
       || (pa && pb ? pa.rank - pb.rank : pa ? -1 : pb ? 1 : 0)
       || (a.due_date ?? '9').localeCompare(b.due_date ?? '9')

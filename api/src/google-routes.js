@@ -168,7 +168,9 @@ const sameEntry = (current, next, tracked) =>
   current.title === next.title && current.content_md === next.content_md &&
   (current.content_json || null) === (next.content_json ? JSON.stringify(next.content_json) : null) &&
   current.entry_date === next.entry_date && (current.project_id || null) === (next.project_id || null) &&
-  (current.archived ?? 0) === (next.archived ?? 0) && (current.kind ?? 'note') === (next.kind ?? 'note') &&
+  (current.archived ?? 0) === (next.archived ?? 0) &&
+  (next.pinned === undefined || (current.pinned ?? 0) === Number(next.pinned)) &&
+  (current.kind ?? 'note') === (next.kind ?? 'note') &&
   (tracked || (current.status ?? 'todo') === (next.status ?? 'todo')) && (current.category_id || null) === (next.category_id || null);
 
 const sameTask = (current, next) =>
@@ -238,16 +240,17 @@ export async function importOutbox(db, { google, uploadDir }, data) {
       const localOwner = primaryOwner.get(next.id);
       const tracked = localOwner || incomingPrimaries.has(next.id);
       const kind = localOwner ? 'note' : next.kind ?? 'note';
+      const pinned = next.pinned === undefined ? current?.pinned ?? 0 : Number(next.pinned);
       const content = next.content_json ? JSON.stringify(next.content_json) : null;
       const followUp = mergeFollowUp(current?.follow_up, next.follow_up);
       const serializedFollowUp = followUp ? JSON.stringify(followUp) : null;
       if (!current) {
-        db.prepare('INSERT INTO entries (id,title,content_md,content_json,entry_date,project_id,archived,kind,status,created_at,updated_at,category_id,follow_up) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-          .run(next.id, next.title, next.content_md, content, next.entry_date, next.project_id, next.archived ?? 0, kind, next.status ?? 'todo', next.created_at, next.updated_at, next.category_id ?? null, serializedFollowUp);
+        db.prepare('INSERT INTO entries (id,title,content_md,content_json,entry_date,project_id,archived,pinned,kind,status,created_at,updated_at,category_id,follow_up) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+          .run(next.id, next.title, next.content_md, content, next.entry_date, next.project_id, next.archived ?? 0, pinned, kind, next.status ?? 'todo', next.created_at, next.updated_at, next.category_id ?? null, serializedFollowUp);
         counts.entries++;
       } else if (next.updated_at > current.updated_at) {
-        db.prepare('UPDATE entries SET title=?,content_md=?,content_json=?,entry_date=?,project_id=?,archived=?,kind=?,status=?,updated_at=?,category_id=?,follow_up=? WHERE id=?')
-          .run(next.title, next.content_md, content, next.entry_date, next.project_id, next.archived ?? 0, kind, next.status ?? 'todo', next.updated_at, next.category_id ?? null, serializedFollowUp, next.id);
+        db.prepare('UPDATE entries SET title=?,content_md=?,content_json=?,entry_date=?,project_id=?,archived=?,pinned=?,kind=?,status=?,updated_at=?,category_id=?,follow_up=? WHERE id=?')
+          .run(next.title, next.content_md, content, next.entry_date, next.project_id, next.archived ?? 0, pinned, kind, next.status ?? 'todo', next.updated_at, next.category_id ?? null, serializedFollowUp, next.id);
         counts.updated++;
       } else {
         if (JSON.stringify(readFollowUp(current.follow_up)) !== JSON.stringify(followUp)) {

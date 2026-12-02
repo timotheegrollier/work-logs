@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS entries (
   archived INTEGER NOT NULL DEFAULT 0,
   kind TEXT NOT NULL DEFAULT 'note',
   status TEXT NOT NULL DEFAULT 'todo',
+  pinned INTEGER NOT NULL DEFAULT 0,
   follow_up TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -287,6 +288,8 @@ export function openDb(dbPath, { withSeed = true } = {}) {
   // Procédures : les anciennes entrées restent des notes, sans rien changer d'autre.
   if (!columns(db, 'entries').includes('kind')) db.exec("ALTER TABLE entries ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'");
   if (!columns(db, 'entries').includes('status')) db.exec("ALTER TABLE entries ADD COLUMN status TEXT NOT NULL DEFAULT 'todo'");
+  // Épingler une note (2026-12-02) : elle remonte en tête du journal, comme les tâches.
+  if (!columns(db, 'entries').includes('pinned')) db.exec('ALTER TABLE entries ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
   // Priorités (2026-09-18) : les tâches existantes deviennent « normale », sans toucher
   // à l'ordre des colonnes — la position et l'épingle gardent leur rôle.
   if (!columns(db, 'tasks').includes('priority')) db.exec("ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'");

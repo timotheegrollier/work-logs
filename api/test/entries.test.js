@@ -108,6 +108,26 @@ describe('entrées de journal', () => {
     assert.equal(res.body.archived, 0);
   });
 
+  test('épingle une note et la remonte en tête de l’état, sans toucher au reste', async () => {
+    const older = await make.entry(api, { title: 'Note à garder en tête', entry_date: '2026-01-02' });
+    const recent = await make.entry(api, { title: 'Note récente', entry_date: '2026-06-01' });
+    assert.equal(older.pinned, 0, 'non épinglée par défaut');
+
+    const res = await api.put(`/api/entries/${older.id}`, { pinned: 1 });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.pinned, 1);
+    assert.equal(res.body.title, 'Note à garder en tête', 'le reste est préservé');
+
+    const state = (await api.get('/api/state')).body;
+    const order = state.entries.filter((row) => row.id === older.id || row.id === recent.id).map((row) => row.id);
+    assert.deepEqual(order, [older.id, recent.id], 'épinglée devant une plus récente');
+    assert.equal(state.entries.find((row) => row.id === older.id).pinned, 1);
+
+    const relaxed = await api.put(`/api/entries/${older.id}`, { title: 'Autre nom' });
+    assert.equal(relaxed.body.pinned, 1, 'non fourni = non écrasé');
+    assert.equal((await api.put(`/api/entries/${older.id}`, { pinned: 0 })).body.pinned, 0);
+  });
+
   test('conserve un statut propre à l’entrée, séparé de son archivage et du statut de sa tâche', async () => {
     const entry = await make.entry(api, { title: 'Déploiement', status: 'doing' });
     assert.equal(entry.status, 'doing');

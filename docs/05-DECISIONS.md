@@ -4318,3 +4318,22 @@ nouveau destinataire : la compression est sur l’appareil, le flux va au même 
 (requête `stream`, aperçu, repli JSON, refus du flux, suffixes), `ai-chat.test.ts` (aperçu, réparation unique,
 plafonds), `AiChat.test.tsx` (bulle live remplacée), `image-compress.test.ts`,
 `oauth-proxy/worker.test.mjs` (flux Groq, repli Gemma, validation de `stream`).
+
+## 105. Épingler les notes et remonter les épinglées — 2026-12-02
+
+L'épingle existait pour les tâches ; les notes n'avaient aucun équivalent. Une note peut
+désormais être épinglée depuis sa ligne du journal ou la barre de l'entrée. Les épinglées
+quittent les groupes de dates et forment une section « Épinglées » en tête de la colonne,
+avec le marque-page ambré déjà utilisé pour les tâches. Sur la PWA, le champ voyage dans
+IndexedDB comme les autres colonnes, et les anciennes sauvegardes le restaurent à 0.
+
+L'ordre de la liste de « Tout » change : les tâches épinglées passent devant les tâches en
+cours, les retards et la priorité. Dans les colonnes d'un projet, l'épingle remonte aussi la
+carte en tête de sa colonne sans changer sa position de glisser-déposer. La décision §75
+est révisée sur ce seul point, à la demande d'usage : une épingle doit se voir et se
+retrouver en haut, sinon elle ne sert à rien.
+
+Validation : `entries.test.js` (état trié, champ conservé), `backup.test.js` et
+`backup-format.test.js` (export, ancien export, valeur invalide), `localApi.test.ts` (miroir
+PWA), `lib.test.ts` (ordre des tâches), `App.writing.test.tsx` (épingler, section, éditeur,
+relâcher).

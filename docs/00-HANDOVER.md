@@ -1,5 +1,19 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Épingler une note ou une tâche, en tête des listes — 2026-12-02
+
+- **Notes.** Nouvelle colonne `entries.pinned` (migration additive, défaut 0). Le ★ d'une ligne
+  du journal, ou le bouton de la barre de l'entrée, épingle la note : elle quitte les groupes de
+  dates et apparaît dans une section **Épinglées** en haut de la colonne, avec le liseré ambré.
+  `PUT /api/entries/:id` accepte `pinned` ; `GET /api/state` trie `pinned DESC` puis par date.
+  Le champ suit l'export, la restauration, la synchro Drive et la PWA (IndexedDB).
+- **Tâches.** L'ordre de « Tout » met désormais les épinglées **avant** les tâches en cours,
+  les retards et la priorité ; dans les colonnes d'un projet, elles remontent aussi en tête
+  sans changer leur position de glisser-déposer. Décision : `05-DECISIONS.md` §105.
+- Tests : `entries.test.js`, `backup.test.js`, `backup-format.test.js`, `localApi.test.ts`,
+  `lib.test.ts`, `App.writing.test.tsx`. Recette ciblée verte le 2026-12-02 (API et front) ;
+  `./scripts/check.sh` reste à passer en entier.
+
 ## Assistant IA : streaming SSE, JSON réparé, pièces jointes allégées — 2026-12-01, v0.98.1
 
 - **Streaming.** L’assistant demande `stream: true` et affiche le texte au fil de l’eau. Les

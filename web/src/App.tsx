@@ -418,7 +418,7 @@ export default function App() {
       if (selectedSummary) {
         setEntry((current) => current && current.id === selectedSummary.id
           ? { ...current, title: selectedSummary.task ? selectedSummary.title : current.title,
-              archived: selectedSummary.archived, project_id: selectedSummary.project_id, category_id: selectedSummary.category_id, updated_at: selectedSummary.updated_at,
+              archived: selectedSummary.archived, pinned: selectedSummary.pinned ?? 0, project_id: selectedSummary.project_id, category_id: selectedSummary.category_id, updated_at: selectedSummary.updated_at,
               status: selectedSummary.status, task: selectedSummary.task ?? null, follow_up: selectedSummary.follow_up, follow_up_key: selectedSummary.follow_up_key,
               ...(selectedSummary.kind === 'procedure' ? { attachments: next.procedure_attachments.filter((file) => file.entry_id === current.id) } : {}) }
           : current);
@@ -444,6 +444,14 @@ export default function App() {
     setEntry((current) => current?.id === id ? { ...current, task, status: task?.status ?? current.status } : current);
     void entryEditorChanged();
   }, [entryEditorChanged]);
+  const pinEntry = useCallback(async (id: string, pinned: boolean) => {
+    try {
+      await api.updateEntry(id, { pinned: pinned ? 1 : 0 });
+      await reload();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [reload]);
 
   const switchCategory = async (next: string) => {
     if (currentFilters.current.projectId !== projectId || currentFilters.current.categoryId !== categoryId) return;
@@ -1027,6 +1035,7 @@ export default function App() {
               onSelect={selectFromList}
               picked={journalPicked}
               onPick={setPicked}
+              onPin={(id, pinned) => void pinEntry(id, pinned)}
               onMerge={startMerge}
               mergeInto={mergeInto}
               onCreate={createEntry}

@@ -84,7 +84,7 @@ test.describe('catégories desktop', () => {
     const destination = state.categories.find((item: { name: string }) => item.name === 'Exploitation');
 
     // Un même classement est visible sur la note et sur la carte de tâche.
-    await journal(page).getByRole('button', { name: /Bilan installation/ }).click();
+    await journal(page).getByRole('button', { name: /^Bilan installation/ }).click();
     await expect(page.getByLabel('Titre de l’entrée')).toHaveValue('Bilan installation');
     await page.getByLabel('Catégorie de l’entrée').selectOption(child.id);
     await expect.poll(async () => (await (await request.get(`/api/entries/${note.id}`)).json()).category_id).toBe(child.id);
@@ -95,7 +95,7 @@ test.describe('catégories desktop', () => {
     await expect.poll(async () => (await (await request.get('/api/state')).json()).tasks.find((item: { id: string }) => item.id === task.id).category_id).toBe(child.id);
     await expect(board(page).locator('.category-badge', { hasText: 'Préparation / Déploiement' })).toBeVisible();
     await showNotes(page);
-    await expect(journal(page).getByRole('button', { name: /Bilan installation/ }).locator('.category-badge')).toHaveText('Préparation / Déploiement');
+    await expect(journal(page).getByRole('button', { name: /^Bilan installation/ }).locator('.category-badge')).toHaveText('Préparation / Déploiement');
 
     // Les deux cibles ont un ordre manuel différent de l'ordre des groupes.
     const firstTarget = await create(request, 'tasks', { title: 'Vérifier les services', project_id: project.id, category_id: child.id, status: 'doing' });
@@ -106,7 +106,7 @@ test.describe('catégories desktop', () => {
     await (await categories(page)).getByRole('button', { name: 'Afficher la catégorie Préparation', exact: true }).click();
     await expect(sheet(page)).toBeHidden();
     await expect(trigger(page)).toHaveAccessibleName('Catégories : Préparation');
-    await expect(journal(page).getByRole('button', { name: /Bilan installation/ })).toBeVisible();
+    await expect(journal(page).getByRole('button', { name: /^Bilan installation/ })).toBeVisible();
     await expect(journal(page).getByRole('button', { name: /Note non classée/ })).toBeHidden();
     await showTasks(page);
     await expect(board(page).getByRole('button', { name: 'Préparer déploiement', exact: true })).toBeVisible();
@@ -212,7 +212,7 @@ test.describe('catégories mobile', () => {
     expect(await noOverflow(page)).toBe(true);
     await (await categories(page)).getByLabel('Regrouper par catégorie').check();
     await sheet(page).getByRole('button', { name: 'Fermer', exact: true }).click();
-    await expect(journal(page).getByRole('button', { name: /Compte rendu de la prochaine intervention/ })).toBeVisible();
+    await expect(journal(page).getByRole('button', { name: /^Compte rendu de la prochaine intervention/ })).toBeVisible();
     // Téléphone : une vue à la fois (§53), les tâches sont à un geste, dans la bascule du Journal (§102).
     await showTasks(page);
     await expect(board(page).getByRole('button', { name: 'Valider les postes administratifs', exact: true })).toBeVisible();
@@ -255,11 +255,11 @@ test('catégories : un bouton dans le bandeau, une fenêtre pour filtrer et rang
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   await (await categories(page)).getByRole('button', { name: `Afficher la catégorie ${root.name}`, exact: true }).click();
-  await expect(journal(page).getByRole('button', { name: /Compte rendu classé/ })).toBeVisible();
-  await expect(journal(page).getByRole('button', { name: /Compte rendu à ranger/ })).toBeHidden();
+  await expect(journal(page).getByRole('button', { name: /^Compte rendu classé/ })).toBeVisible();
+  await expect(journal(page).getByRole('button', { name: /^Compte rendu à ranger/ })).toBeHidden();
   await (await categories(page)).getByRole('button', { name: 'Sans catégorie', exact: true }).click();
-  await expect(journal(page).getByRole('button', { name: /Compte rendu à ranger/ })).toBeVisible();
-  await expect(journal(page).getByRole('button', { name: /Compte rendu classé/ })).toBeHidden();
+  await expect(journal(page).getByRole('button', { name: /^Compte rendu à ranger/ })).toBeVisible();
+  await expect(journal(page).getByRole('button', { name: /^Compte rendu classé/ })).toBeHidden();
   await (await categories(page)).getByRole('button', { name: 'Toutes les catégories', exact: true }).click();
   await expect(trigger(page)).toHaveAccessibleName('Catégories');
 

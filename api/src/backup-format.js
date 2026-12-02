@@ -132,6 +132,8 @@ export function validateBackup(input, { migrateTaskNotes = true } = {}) {
     if (entry.archived !== undefined && ![0, 1].includes(Number(entry.archived))) fail('Archivage d’entrée invalide.');
     // Idem pour le type : une ancienne sauvegarde ne connaît que des notes.
     if (entry.kind !== undefined && !['note', 'procedure'].includes(entry.kind)) fail('Type de document invalide.');
+    // Épingle de note : absente des anciens exports, elle revient « non épinglée ».
+    if (entry.pinned !== undefined && ![0, 1].includes(Number(entry.pinned))) fail('Épinglage d’entrée invalide.');
     const status = entry.status === undefined ? 'todo' : entry.status;
     if (!STATUSES.has(status)) fail('Statut d’entrée invalide.');
     return {
@@ -144,6 +146,7 @@ export function validateBackup(input, { migrateTaskNotes = true } = {}) {
       project_id: projectId,
       category_id: categoryOf(entry.category_id, projectId),
       archived: entry.archived === undefined ? 0 : Number(entry.archived),
+      pinned: entry.pinned === undefined ? 0 : Number(entry.pinned),
       kind: entry.kind === undefined ? 'note' : entry.kind,
       status,
       created_at: timestamp(entry.created_at, 'Date de création de l’entrée'),

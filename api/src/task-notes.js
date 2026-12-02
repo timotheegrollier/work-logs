@@ -63,7 +63,7 @@ export function normalizeTaskNotes(snapshot) {
           id, title: task.title,
           content_md: contextual.length === 1 ? `Note de référence : ${contextual[0].note.title.replace(/\s+/g, ' ')}` : '',
           content_json: null, entry_date: date, project_id: task.project_id ?? null,
-          category_id: task.category_id ?? null, archived: 0, kind: 'note', status: task.status,
+          category_id: task.category_id ?? null, archived: 0, pinned: 0, kind: 'note', status: task.status,
           follow_up: null, created_at: task.created_at, updated_at: task.updated_at,
         };
       }

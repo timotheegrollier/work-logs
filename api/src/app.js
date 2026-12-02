@@ -148,7 +148,7 @@ export function createApp({ db, uploadDir, staticDir = null, google = null, auto
     const checklistByEntry = new Map();
     const entries = db
       .prepare(
-        `SELECT entries.id, entries.title, entries.entry_date, entries.project_id, entries.category_id, entries.archived, entries.kind, entries.status, entries.updated_at, entries.follow_up,
+        `SELECT entries.id, entries.title, entries.entry_date, entries.project_id, entries.category_id, entries.archived, entries.kind, entries.status, entries.pinned, entries.updated_at, entries.follow_up,
                 substr(entries.content_md, 1, 240) excerpt,
                 CASE WHEN entries.content_json IS NULL THEN checklist_progress(entries.content_md) END checklist_progress,
                 (SELECT COUNT(*) FROM attachments a WHERE a.entry_id = entries.id) attachments,
@@ -158,7 +158,7 @@ export function createApp({ db, uploadDir, staticDir = null, google = null, auto
                 (entries.content_json != g.synced_content_json) google_dirty
          FROM entries LEFT JOIN google_documents g ON g.entry_id = entries.id
           ${entryWhere.length ? 'WHERE ' + entryWhere.join(' AND ') : ''}
-          ORDER BY entries.entry_date DESC, entries.updated_at DESC
+          ORDER BY entries.pinned DESC, entries.entry_date DESC, entries.updated_at DESC
           LIMIT 500`
       )
       .all(...entryArgs).map((entry) => {
@@ -289,6 +289,7 @@ export function createApp({ db, uploadDir, staticDir = null, google = null, auto
       if (projectId && !getProject(projectId)) return reject('projet introuvable');
       const categoryId = nextCategory(db, b, cur, projectId);
       const archived = pick(b, 'archived', cur.archived ?? 0, (v) => (v ? 1 : 0));
+      const pinned = pick(b, 'pinned', cur.pinned ?? 0, (v) => (v ? 1 : 0));
       const kind = pick(b, 'kind', cur.kind ?? 'note', (v) => kindOf(v, cur.kind ?? 'note'));
       if (!kind) return reject('type de document invalide (note ou procédure attendu)');
       if (cur.task && kind !== 'note') return reject('Retire le suivi de tâche avant de transformer la note en procédure.');
@@ -308,10 +309,11 @@ export function createApp({ db, uploadDir, staticDir = null, google = null, auto
       const changedClassification = categoryId !== cur.category_id || projectId !== cur.project_id;
       const changedSharedFields = title !== cur.title || changedClassification;
       const changedNote = !cur.task || changedSharedFields || content !== cur.content_md || date !== cur.entry_date
-        || archived !== cur.archived || kind !== cur.kind || serialized !== (cur.content_json ? JSON.stringify(cur.content_json) : null);
+        || archived !== cur.archived || pinned !== (cur.pinned ?? 0) || kind !== cur.kind
+        || serialized !== (cur.content_json ? JSON.stringify(cur.content_json) : null);
       db.prepare(
-        'UPDATE entries SET title=?, content_md=?, entry_date=?, project_id=?, archived=?, kind=?, status=?, updated_at=?, content_json=?, category_id=? WHERE id=?'
-      ).run(title, content, date, projectId, archived, kind, status, changedNote ? time : cur.updated_at,
+        'UPDATE entries SET title=?, content_md=?, entry_date=?, project_id=?, archived=?, pinned=?, kind=?, status=?, updated_at=?, content_json=?, category_id=? WHERE id=?'
+      ).run(title, content, date, projectId, archived, pinned, kind, status, changedNote ? time : cur.updated_at,
         serialized, categoryId, cur.id);
       const statusChanged = cur.task && cur.task.status !== status;
       const progressChanged = state && state.progress !== cur.task.progress;

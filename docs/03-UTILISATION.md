@@ -149,6 +149,11 @@ sélection, le bouton insère un bloc vide au curseur : il n'y a plus qu'à coll
 Une entrée porte une **date** (modifiable : utile pour rattraper un compte rendu de la veille)
 et un **projet** (facultatif).
 
+**Épingler** (★ sur la ligne du journal ou dans la barre de l'entrée) garde une note en tête
+de la colonne, dans une section « Épinglées » qui reste au-dessus des jours. L'épingle ambrée
+suit la note ; recliquer la relâche. Les tâches épinglées remontent de la même façon en tête
+de leur liste et gardent le liseré ambré de leur carte.
+
 **Archiver** (bouton dans la barre de l'entrée) range un document hors du journal sans
 rien détruire : les tâches liées gardent leur contexte et **Supprimer** n'est pas appelé.
 Terminer une tâche archive sa note et ses documents de référence, sauf ceux qui portent
@@ -227,9 +232,12 @@ pas décodés — l'aperçu le dit franchement et renvoie au téléchargement.
 - **▶ Mettre en cours** : le bouton avant ★ met la tâche en cours d'un clic (elle va au bas
   de la colonne En cours) ; allumé, il dit qu'elle y est, et recliquer la remet à faire — au
   bas de À faire, pas à sa place d'avant. Une tâche terminée n'a pas de ▶ : la case la rouvre.
+- **Épingler** : le ★ d'une carte (visible au survol, ou toujours quand elle est épinglée) la
+  remonte en tête de sa liste et de sa colonne ; le liseré ambré la distingue au premier coup
+  d'œil. Recliquer le ★ la relâche.
 - **« Tout » avec plusieurs projets** : le panneau ne montre plus trois colonnes mêlées mais
-  **une seule liste rangée** « À faire · En cours » — en cours d'abord, puis les retards, les
-  épinglées, la priorité, l'échéance la plus proche, enfin l'ordre des colonnes. Chaque carte
+  **une seule liste rangée** « À faire · En cours » — épinglées d'abord, puis en cours, les
+  retards, la priorité, l'échéance la plus proche, enfin l'ordre des colonnes. Chaque carte
   dit son projet dans sa couleur et « En cours » quand c'est le cas ; Terminé reste repliée
   dessous. Pas de glisser-déposer dans cette liste : pour ranger à la main, filtrer le projet
   (ses colonnes reviennent).

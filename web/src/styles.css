@@ -1434,18 +1434,83 @@ button:disabled {
   border-color: var(--mark);
   box-shadow: 0 0 0 4px var(--mark-soft);
 }
+/* Épinglées : une section en tête du journal, hors des groupes de dates. */
+.pinned-entries {
+  margin: 2px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.pinned-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--mark);
+}
+.pinned-entries ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pinned-entries li {
+  position: relative;
+}
 .entry {
   --project: var(--accent);
   display: block;
   width: 100%;
   text-align: left;
-  padding: 8px 10px;
+  padding: 8px 30px 8px 10px;
   border-radius: 10px;
   border: 1px solid transparent;
   transition: background-color 0.14s var(--ease), box-shadow 0.14s var(--ease);
 }
 .entry:hover:not(:disabled) {
   background: var(--surface-2);
+}
+/* Le marque-page ambré, comme les tâches épinglées. */
+.entry.is-pinned {
+  background: var(--mark-soft);
+  box-shadow: inset 2px 0 0 var(--mark);
+}
+.entry.is-pinned:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--mark-soft) 70%, var(--surface-2));
+}
+.entry-pin {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  line-height: 1;
+  opacity: 0;
+  color: var(--faint);
+}
+.entry-pin.is-on {
+  opacity: 1;
+  color: var(--mark);
+}
+.days ul > li:hover .entry-pin,
+.pinned-entries li:hover .entry-pin,
+.entry-pin:focus-visible {
+  opacity: 1;
+}
+.journal.is-picking .entry-pin {
+  display: none;
+}
+@media (hover: none) {
+  .entry-pin { opacity: 0.65; }
+}
+.ghost.is-pinned {
+  color: var(--mark);
+  border-color: color-mix(in srgb, var(--mark) 40%, var(--line));
 }
 /* La ligne ouverte porte un filet de la couleur de son projet. */
 .entry.is-selected {
@@ -2227,6 +2292,8 @@ button:disabled {
   gap: 8px;
   flex-wrap: wrap;
   font-size: 12.5px;
+  max-width: 100%;
+  min-width: 0;
 }
 .editor-meta .ghost,
 .editor-meta .danger {
@@ -2248,8 +2315,12 @@ button:disabled {
 }
 .editor-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: auto;
+  max-width: 100%;
+  flex-basis: 100%;
+  min-width: 0;
 }
 .editor-meta input,
 .editor-meta select {

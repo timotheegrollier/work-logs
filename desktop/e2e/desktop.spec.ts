@@ -566,7 +566,7 @@ test('Google intégré : outils dans le canevas, isolation, dimensions et copie 
     type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Copie actualisée' }] }],
   } } }));
   await page.reload();
-  await page.getByRole('region', { name: 'Journal', exact: true }).getByRole('button', { name: /Google intégré/ }).click();
+  await page.getByRole('region', { name: 'Journal', exact: true }).getByRole('button', { name: /^Google intégré/ }).click();
   await expect(page.getByLabel('Éditeur Google Docs intégré')).toBeVisible();
   await expect.poll(() => application!.context().pages().some(p => p.url().includes('/document/d/native-doc/'))).toBe(true);
   const googlePage = application!.context().pages().find(p => p.url().includes('/document/d/native-doc/'))!;
@@ -584,9 +584,9 @@ test('Google intégré : outils dans le canevas, isolation, dimensions et copie 
   await overview.click();
   await expect(page.getByLabel('Éditeur Google Docs intégré')).toBeVisible();
   await expect(googlePage.getByRole('textbox')).toHaveText('Édition native dans WorkLogs');
-  await page.getByRole('region', { name: 'Journal', exact: true }).getByRole('button', { name: /Comment ça marche/ }).click();
+  await page.getByRole('region', { name: 'Journal', exact: true }).getByRole('button', { name: /^Comment ça marche/ }).click();
   expect(googlePage.isClosed()).toBe(false);
-  await page.getByRole('region', { name: 'Journal', exact: true }).getByRole('button', { name: /Google intégré/ }).click();
+  await page.getByRole('region', { name: 'Journal', exact: true }).getByRole('button', { name: /^Google intégré/ }).click();
   await expect(googlePage.getByRole('textbox')).toHaveText('Édition native dans WorkLogs');
   await page.getByText('Détails du document', { exact: true }).click();
   await page.getByRole('button', { name: 'Imprimer', exact: true }).click();

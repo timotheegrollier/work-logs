@@ -139,7 +139,7 @@ const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 interface EntryRow {
   id: string; title: string; content_md: string; content_json: string | null;
-  entry_date: string; project_id: string | null; category_id?: string | null; archived: 0 | 1; kind: 'note' | 'procedure';
+  entry_date: string; project_id: string | null; category_id?: string | null; archived: 0 | 1; pinned?: 0 | 1; kind: 'note' | 'procedure';
   status?: Status;
   created_at: string; updated_at: string;
   follow_up?: FollowUp | null;
@@ -528,7 +528,7 @@ function taskDocuments(taskId: string, entries: EntryRow[], links: LinkRow[], go
       const link = googleByEntry.get(entry.id);
       return {
         id: entry.id, title: entry.title, entry_date: entry.entry_date,
-        project_id: entry.project_id, category_id: entry.category_id ?? null, archived: entry.archived ?? 0, kind: entry.kind ?? 'note', status: entry.status ?? 'todo', updated_at: entry.updated_at,
+        project_id: entry.project_id, category_id: entry.category_id ?? null, archived: entry.archived ?? 0, pinned: entry.pinned ?? 0, kind: entry.kind ?? 'note', status: entry.status ?? 'todo', updated_at: entry.updated_at,
         excerpt: '', attachments: 0,
         google_document_id: link?.document_id ?? null, google_tab_id: link?.tab_id ?? null,
         google_document_title: link?.document_title ?? null, google_tab_title: link?.tab_title ?? null,
@@ -1061,7 +1061,7 @@ export const localApi: Api = {
       .filter((entry) => (!projectId || entry.project_id === projectId) && matchesCategory(entry))
       // Comme le serveur (§58) : sans accents ni capitales, texte replié gardé par note.
       .filter((entry) => !needle || foldedEntry(entry).includes(needle))
-      .sort((a, b) => cmp(b.entry_date, a.entry_date) || cmp(b.updated_at, a.updated_at));
+      .sort((a, b) => (b.pinned ?? 0) - (a.pinned ?? 0) || cmp(b.entry_date, a.entry_date) || cmp(b.updated_at, a.updated_at));
     const counts = new Map<string, number>();
     for (const file of allAttachments) counts.set(file.entry_id, (counts.get(file.entry_id) ?? 0) + 1);
     const entriesById = new Map(allEntries.map((entry) => [entry.id, entry]));
@@ -1073,7 +1073,7 @@ export const localApi: Api = {
       const task = tasksByEntry.get(entry.id);
       return {
         id: entry.id, title: entry.title, entry_date: entry.entry_date, project_id: entry.project_id, category_id: entry.category_id ?? null,
-        archived: entry.archived ?? 0, kind: entry.kind ?? 'note', status: entry.status ?? 'todo',
+        archived: entry.archived ?? 0, pinned: entry.pinned ?? 0, kind: entry.kind ?? 'note', status: entry.status ?? 'todo',
         updated_at: entry.updated_at, excerpt: entry.content_md.slice(0, 240), checklist_progress,
         attachments: counts.get(entry.id) ?? 0,
         google_document_id: link?.document_id ?? null, google_tab_id: link?.tab_id ?? null,
@@ -1147,7 +1147,7 @@ export const localApi: Api = {
     const rich = body.content_json == null ? null : validateDocument(body.content_json);
     await entries.put({
       id, title, content_md: rich ? documentText(rich) : typeof body.content_md === 'string' ? body.content_md : '',
-      entry_date: date, project_id: orNull(body.project_id), category_id: await categoryFor(body.category_id, orNull(body.project_id)), archived: 0, kind, status, created_at: t, updated_at: t,
+      entry_date: date, project_id: orNull(body.project_id), category_id: await categoryFor(body.category_id, orNull(body.project_id)), archived: 0, pinned: 0, kind, status, created_at: t, updated_at: t,
       content_json: rich ? JSON.stringify(rich) : null,
     });
     track('entries', id);
@@ -1189,12 +1189,13 @@ export const localApi: Api = {
     const status = state?.status ?? requestedStatus;
     const chosen = pick(patch, 'archived', row.archived ?? 0, (v) => (v ? 1 : 0));
     const archived = current.task ? taskNoteArchived(current.task.status, status, chosen) : chosen;
+    const pinned = pick(patch, 'pinned', row.pinned ?? 0, (v) => (v ? 1 : 0));
     const sharedChanged = title !== row.title || projectId !== row.project_id || categoryId !== (row.category_id ?? null);
     const changed = sharedChanged || content !== row.content_md || serialized !== row.content_json || date !== row.entry_date
-      || archived !== row.archived || kind !== row.kind;
+      || archived !== row.archived || pinned !== (row.pinned ?? 0) || kind !== row.kind;
     const note: EntryRow = {
       ...row, title, content_md: content, content_json: serialized, entry_date: date,
-      project_id: projectId, category_id: categoryId, archived, kind, status,
+      project_id: projectId, category_id: categoryId, archived, pinned, kind, status,
       updated_at: current.task && !changed ? row.updated_at : time,
     };
     const taskChanged = current.task && state && (current.task.status !== status || current.task.progress !== state.progress);
@@ -1267,7 +1268,7 @@ export const localApi: Api = {
     await entries.put({
       id: copyId, title: `${original.title} — copie locale`, content_md: markdown,
       content_json: rich ? JSON.stringify(rich) : null, entry_date: original.entry_date,
-      project_id: original.project_id, category_id: original.category_id ?? null, archived: 0, kind: original.kind ?? 'note', created_at: time, updated_at: time,
+      project_id: original.project_id, category_id: original.category_id ?? null, archived: 0, pinned: 0, kind: original.kind ?? 'note', created_at: time, updated_at: time,
     });
     for (const file of (await attachments.all()).filter((row) => row.entry_id === id)) {
       const stored = uid('copy_') + ext(file.stored);

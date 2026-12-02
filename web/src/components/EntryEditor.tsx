@@ -103,6 +103,7 @@ export function EntryEditor({
   const [driveNotice, setDriveNotice] = useState('');
   // L'archivage est une action explicite, hors enregistrement automatique.
   const [archived, setArchived] = useState(entry.archived ?? 0);
+  const [pinned, setPinned] = useState(entry.pinned ?? 0);
   const [metaOpen, setMetaOpen] = useState(false);
   const [save, setSave] = useState<SaveState>('saved');
   const saveRef = useRef(save);
@@ -131,6 +132,9 @@ export function EntryEditor({
   useEffect(() => {
     setArchived(entry.archived ?? 0);
   }, [entry.id, entry.archived]);
+  useEffect(() => {
+    setPinned(entry.pinned ?? 0);
+  }, [entry.id, entry.pinned]);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const projectVersion = useRef(0);
@@ -356,6 +360,17 @@ export function EntryEditor({
       await autosave.flush();
       const updated = await api.updateEntry(entry.id, { archived: archived ? 0 : 1 });
       setArchived(updated.archived ?? 0);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  // Épingler une note la remonte en tête du journal ; c'est un état, pas un enregistrement.
+  const togglePin = async () => {
+    try {
+      const updated = await api.updateEntry(entry.id, { pinned: pinned ? 0 : 1 });
+      setPinned(updated.pinned ?? 0);
       onChanged();
     } catch (e) {
       setError((e as Error).message);
@@ -978,6 +993,17 @@ export function EntryEditor({
 
         {/* Groupées : un retour à la ligne ne sépare plus Imprimer de ses voisines. */}
         <span className="editor-actions">
+          {(entry.kind ?? 'note') === 'note' && !task && (
+            <button
+              className={'ghost' + (pinned ? ' is-pinned' : '')}
+              type="button"
+              aria-pressed={!!pinned}
+              title={pinned ? 'Désépingler cette note' : 'Épingler cette note en tête du journal'}
+              onClick={() => void togglePin()}
+            >
+              ★ {pinned ? 'Épinglée' : 'Épingler'}
+            </button>
+          )}
           <button className="ghost" onClick={() => nativeGoogle ? void window.worklogsDesktop?.googleDocs?.print() : window.print()}>
             Imprimer
           </button>

@@ -164,6 +164,20 @@ describe('entrées', () => {
     expect((await localApi.updateEntry(created.id, { archived: 0 })).archived).toBe(0);
   });
 
+  test('épingle une note et la remonte en tête de l’état (miroir du serveur)', async () => {
+    const older = await localApi.createEntry({ title: 'Ancienne', entry_date: '2026-01-02' });
+    const recent = await localApi.createEntry({ title: 'Récente', entry_date: '2026-06-01' });
+    expect(older.pinned ?? 0).toBe(0);
+    const pinned = await localApi.updateEntry(older.id, { pinned: 1 });
+    expect(pinned.pinned).toBe(1);
+    const order = (await localApi.state()).entries
+      .filter((entry) => entry.id === older.id || entry.id === recent.id)
+      .map((entry) => entry.id);
+    expect(order).toEqual([older.id, recent.id]);
+    expect((await localApi.updateEntry(older.id, { title: 'Renommée' })).pinned).toBe(1);
+    expect((await localApi.updateEntry(older.id, { pinned: 0 })).pinned).toBe(0);
+  });
+
   test('document riche validé, refus de redescendre vers Markdown', async () => {
     const rich = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Bonjour' }] }] } as never;
     const created = await localApi.createEntry({ title: 'Riche', content_json: rich });
