@@ -1,5 +1,19 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Vue d’ensemble : valider une tâche retire son suivi IA — 2026-12-03
+
+- Le bouton **✓ Valider** d’une carte de suivi termine la tâche, archive ses documents liés et
+  désactive son suivi IA comme le bouton **Désactiver** : `enabled: false`, bilan effacé,
+  `cleared_at` daté. La carte quitte « Suivis IA » ; rouvrir la tâche ne le réactive pas.
+- `toggle` du contrôleur de suivi résout quand l’écriture est finie ; la vue d’ensemble l’attend
+  avant d’annoncer « Suivi IA désactivé ».
+- Tests : `App.tasks.test.tsx` (validation depuis la vue : statut, archives, suivi effacé, carte
+  retirée, réouverture depuis le tableau) et `e2e/overview-actions.spec.ts` (la carte disparaît,
+  message « Suivi IA désactivé », statut terminé et note archivée côté API).
+- Validation : `./scripts/check.sh` vert le 2026-12-03 avec **2 428 tests**, dont un échec attendu
+  (395 API · 1 703 front · 49 desktop · 60 scripts · 45 Worker · 11 relais · 143 navigateur ·
+  22 Electron).
+
 ## Assistant : une tâche créée n’ouvre plus sa note — 2026-12-03, v0.100.1
 
 - Après application d’une proposition **Créer la tâche**, le résultat ne propose plus que

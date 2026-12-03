@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { api, dayLabel, isFollowed, isOverdue, projectProgress, todayISO, type Entry, type EntrySummary, type Project, type Status, type Task, type TaskMetadata } from '../lib';
 import { flushPendingSaves } from '../autosave';
+import { FollowUpContext } from '../follow-up-controller';
 import { FollowUpPanel } from './FollowUpPanel';
 import { OverviewAiActions } from './OverviewAiActions';
 import { OverviewFollowUpPicker } from './OverviewFollowUpPicker';
@@ -42,6 +43,7 @@ export function ProjectOverview({ projects, tasks, visibleTasks, entries, onProj
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const submitting = useRef(false);
+  const followUps = useContext(FollowUpContext);
   const today = todayISO();
   const lanes = projectProgress(projects, visibleTasks, entries, today);
   const totals = lanes.reduce((sum, lane) => ({ open: sum.open + lane.open.length, done: sum.done + lane.done, late: sum.late + lane.late }), { open: 0, done: 0, late: 0 });
@@ -95,11 +97,22 @@ export function ProjectOverview({ projects, tasks, visibleTasks, entries, onProj
   };
   const changeTaskStatus = (task: Task, status: Status) => {
     if (status === task.status) return;
-    const message = status === 'done' ? `« ${task.title} » validée.${!task.entry_id && task.documents.length ? ' Les documents liés sont archivés.' : ''}`
+    const disableFollowUp = status === 'done' && isFollowed(task);
+    const message = status === 'done' ? `« ${task.title} » validée.${disableFollowUp ? ' Suivi IA désactivé.' : ''}${!task.entry_id && task.documents.length ? ' Les documents liés sont archivés.' : ''}`
       : status === 'doing' ? `« ${task.title} » passée en cours.`
       : task.status === 'done' ? `« ${task.title} » rouverte.` : `« ${task.title} » remise à faire.`;
     const move = () => api.moveTask(task.id, status, Number.MAX_SAFE_INTEGER);
-    void run('task:' + task.id, () => status === 'done' ? onCompleteTask(task, move) : move(), message, followHead.current);
+    const validate = async () => {
+      const updated = await onCompleteTask(task, move);
+      // Valider depuis cette vue termine la tâche et retire son suivi, comme
+      // « Désactiver » sur sa carte : plus rien à actualiser une fois terminée.
+      if (disableFollowUp && followUps) {
+        const cleared = await followUps.toggle({ ...task, kind: 'task' }, false, true);
+        if (cleared === false) throw new Error('La tâche est terminée, mais son suivi IA n’a pas pu être désactivé.');
+      }
+      return updated;
+    };
+    void run('task:' + task.id, () => status === 'done' ? validate() : move(), message, followHead.current);
   };
   const changeEntryArchive = (entry: EntrySummary) => {
     const archive = () => entry.archived ? api.updateEntry(entry.id, { archived: 0 }) : onArchiveEntry(entry.id);

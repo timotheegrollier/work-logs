@@ -66,14 +66,12 @@ for (const viewport of [{ width: 320, height: 740 }, { width: 375, height: 812 }
       await expect(overview.getByRole('status').filter({ hasText: 'passée en cours.' })).toBeVisible();
       await expect(status).toHaveValue('doing');
       await validate.click();
-      const reopen = reports.getByRole('button', { name: `Rouvrir la tâche ${task.title}`, exact: true });
-      await touchTarget(reopen);
-      await expect(status).toHaveValue('done');
+      // Valider termine la tâche et retire son suivi : la carte disparaît au lieu de
+      // proposer « Rouvrir » (la réouverture se fait depuis le tableau des tâches).
+      await expect(reports.getByRole('region', { name: `Suivi IA de ${task.title}`, exact: true })).toHaveCount(0);
+      await expect(overview.getByRole('status').filter({ hasText: 'Suivi IA désactivé.' })).toBeVisible();
       await expect.poll(async () => (await (await request.get(`/api/entries/${note.id}`)).json()).archived).toBe(1);
-      await reopen.click();
-      await expect(status).toHaveValue('todo');
-      await expect.poll(async () => (await (await request.get('/api/state')).json()).tasks.find((item: { id: string }) => item.id === task.id).status).toBe('todo');
-      expect((await (await request.get(`/api/entries/${note.id}`)).json()).archived).toBe(1);
+      await expect.poll(async () => (await (await request.get('/api/state')).json()).tasks.find((item: { id: string }) => item.id === task.id).status).toBe('done');
 
       const unarchive = reports.getByRole('button', { name: `Désarchiver l’entrée ${followed.title}`, exact: true });
       await touchTarget(unarchive);

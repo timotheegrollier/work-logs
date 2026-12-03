@@ -1648,7 +1648,7 @@ describe('vue d’ensemble des projets', () => {
     expect(within(within(overview).getByRole('region', { name: 'Bilans et suivis IA' })).getByLabelText('Statut de Tâche suivie')).toHaveValue('todo');
   });
 
-  test('valider depuis la vue termine la tâche et archive ses documents ; rouvrir conserve les archives', async () => {
+  test('valider depuis la vue termine la tâche, archive ses documents et désactive son suivi', async () => {
     const backend = { timeout: 5000 };
     seedData(api.db, {
       entries: [{ id: 'en_note', title: 'Intervention réalisée' }, { id: 'en_proc', title: 'Mode opératoire', kind: 'procedure' }],
@@ -1664,21 +1664,20 @@ describe('vue d’ensemble des projets', () => {
     validate.focus();
     fireEvent.click(validate);
     await waitFor(() => expect(row(api.db, 'SELECT status FROM tasks WHERE id=?', 'tk_finish').status).toBe('done'), backend);
-    await waitFor(() => expect(within(overview).getByLabelText('Statut de Finir le contrôle')).toHaveValue('done'), backend);
     expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', 'en_note').archived).toBe(1);
     expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', 'en_proc').archived).toBe(1);
-    await waitFor(() => expect(overview.querySelector('.overview-status')).toHaveTextContent(/validée|terminée/i), backend);
+    await waitFor(() => expect(within(overview).queryByRole('region', { name: 'Bilans et suivis IA' })).not.toBeInTheDocument(), backend);
+    const followUp = JSON.parse(String(row(api.db, 'SELECT follow_up FROM tasks WHERE id=?', 'tk_finish').follow_up));
+    expect(followUp).toMatchObject({ enabled: false, report: null });
+    expect(followUp.cleared_at).toBe(followUp.enabled_at);
+    await waitFor(() => expect(overview.querySelector('.overview-status')).toHaveTextContent(/validée.*Suivi IA désactivé/i), backend);
 
-    // La carte reste affichée : le focus reste sur le bouton, devenu « Rouvrir ».
-    const reopen = await within(overview).findByRole('button', { name: 'Rouvrir la tâche Finir le contrôle' }, backend);
-    expect(reopen).toHaveFocus();
-    fireEvent.click(reopen);
+    // La carte du suivi a disparu : on rouvre depuis le tableau, et les archives restent.
+    fireEvent.click(within(board()).getByRole('button', { name: /Afficher les tâches terminées/ }));
+    fireEvent.click(await within(board()).findByLabelText('Rouvrir Finir le contrôle', {}, backend));
     await waitFor(() => expect(row(api.db, 'SELECT status FROM tasks WHERE id=?', 'tk_finish').status).toBe('todo'), backend);
-    expect(await within(overview).findByRole('button', { name: 'Valider la tâche Finir le contrôle' }, backend)).toBeInTheDocument();
     expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', 'en_note').archived).toBe(1);
-    fireEvent.change(within(overview).getByLabelText('Statut de Finir le contrôle'), { target: { value: 'doing' } });
-    await waitFor(() => expect(row(api.db, 'SELECT status FROM tasks WHERE id=?', 'tk_finish').status).toBe('doing'), backend);
-    expect(screen.getByRole('region', { name: 'Vue d’ensemble des projets' })).toBeInTheDocument();
+    expect(within(overview).queryByRole('region', { name: 'Bilans et suivis IA' })).not.toBeInTheDocument();
   }, 20_000);
 
   test('archive et désarchive une entrée suivie depuis sa carte sans retirer son suivi', async () => {

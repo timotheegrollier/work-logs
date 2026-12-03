@@ -25,8 +25,8 @@ const reportContent = (report: FollowUpReportDraft) => JSON.stringify([
 ]);
 interface Control {
   runtime: Record<string, Runtime>;
-  /** `clear` : « Désactiver », l'automatisme et le bilan partent ensemble. */
-  toggle: (item: Item, enabled: boolean, clear?: boolean) => void;
+  /** `clear` : « Désactiver », l'automatisme et le bilan partent ensemble. Résout `true` si l'écriture a réussi. */
+  toggle: (item: Item, enabled: boolean, clear?: boolean) => void | Promise<boolean>;
   refresh: (item: Item) => void;
   applyChecklist: (item: Item, report: FollowUpReport) => void;
   stop: (item: Item) => void;
@@ -174,10 +174,10 @@ export function FollowUpProvider({ state, onChanged, onEntriesChanged, children 
     if (!enabled) stop(item);
     configBusy.current.add(key);
     patch(key, { busy: true, error: '', background: false });
-    void (async () => {
+    return (async () => {
       try {
         await flushPendingSaves();
-        if (!mounted.current) return;
+        if (!mounted.current) return false;
         const snapshot = await api.saveFollowUp(item.kind, item.id, clear ? { enabled: false, report: null } : { enabled });
         await changed.current();
         configBusy.current.delete(key);
@@ -185,8 +185,10 @@ export function FollowUpProvider({ state, onChanged, onEntriesChanged, children 
           attempted.current.delete(key);
           enqueue({ ...item, follow_up: snapshot.follow_up, follow_up_key: snapshot.source_key }, true);
         } else patch(key, idle);
+        return true;
       } catch (error) {
         patch(key, { busy: false, error: (error as Error).message || 'Impossible de régler le suivi.', background: false });
+        return false;
       } finally {
         configBusy.current.delete(key);
       }
