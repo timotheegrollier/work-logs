@@ -662,18 +662,29 @@ describe('assistant : propositions', () => {
     await waitFor(() => expect(onChanged).toHaveBeenLastCalledWith([task]));
   });
 
-  test('une tâche et sa note s’ouvrent depuis le résultat appliqué et restent liées dans le fil', async () => {
+  test('une tâche créée s’ouvre par sa carte seule et reste liée dans le fil', async () => {
     render(<Host />);
     await answered(answer({ proposals: [createTask('Contrôler le filtre')] }));
     expect(chat().queryByRole('button', { name: 'Ouvrir la tâche' })).not.toBeInTheDocument();
     applyProposal.mockResolvedValueOnce({ taskId: 'tk_nouvelle', entryId: 'en_liee' });
     fireEvent.click(proposalButton(`Appliquer : ${label('Contrôler le filtre')}`));
     fireEvent.click(await chat().findByRole('button', { name: 'Ouvrir la tâche' }));
-    fireEvent.click(chat().getByRole('button', { name: 'Ouvrir la note' }));
+    expect(chat().queryByRole('button', { name: 'Ouvrir la note' })).not.toBeInTheDocument();
     expect(onAppliedTask).toHaveBeenCalledExactlyOnceWith('tk_nouvelle', 'Contrôler le filtre');
-    expect(onDocument).toHaveBeenCalledExactlyOnceWith('en_liee');
+    expect(onDocument).not.toHaveBeenCalled();
     await answered(answer({ reply: 'Suite.' }), 'Complète sa note.');
     expect(ask.mock.calls[1][1].history[1].createdTasks).toEqual([{ id: 'tk_nouvelle', title: 'Contrôler le filtre' }]);
+  });
+
+  test('une note créée s’ouvre depuis son résultat appliqué', async () => {
+    render(<Host />);
+    const note: ChatProposal = { kind: 'create_note', title: 'N', content_md: '', project_id: null, label: 'Créer la note « N »' };
+    await answered(answer({ proposals: [note] }));
+    applyProposal.mockResolvedValueOnce({ entryId: 'en_note' });
+    fireEvent.click(proposalButton('Appliquer : Créer la note « N »'));
+    fireEvent.click(await chat().findByRole('button', { name: 'Ouvrir la note' }));
+    expect(onDocument).toHaveBeenCalledExactlyOnceWith('en_note');
+    expect(chat().queryByRole('button', { name: 'Ouvrir la tâche' })).not.toBeInTheDocument();
   });
 
   test('l’historique garde les propositions et leur état : « mets-la en priorité haute » a un référent', async () => {

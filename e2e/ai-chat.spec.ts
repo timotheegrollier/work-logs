@@ -569,9 +569,7 @@ test('l’assistant crée un brouillon lié, le complète ensuite et ouvre le r�
     expect(await readEntry(note.id)).toMatchObject({ content_md: content });
     expect(await readEntry(unrelated.id)).toMatchObject({ content_md: unrelatedContent });
 
-    await creation.getByRole('button', { name: 'Ouvrir la note', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Entrée', exact: true }).getByText(instruction)).toBeVisible();
-    await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
+    await expect(creation.getByRole('button', { name: 'Ouvrir la note', exact: true })).toHaveCount(0);
     await chat.getByRole('button', { name: 'Ouvrir la tâche', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Entrée', exact: true }).getByText(instruction)).toBeVisible();
     await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();

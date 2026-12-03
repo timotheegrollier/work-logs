@@ -1,5 +1,17 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Assistant : une tâche créée n’ouvre plus sa note — 2026-12-03, v0.100.1
+
+- Après application d’une proposition **Créer la tâche**, le résultat ne propose plus que
+  **Ouvrir la tâche**. La note liée reste accessible depuis la carte de la tâche ; **Ouvrir la
+  note** reste proposé pour les notes, procédures, corrections d’entrée et ajouts de note à une
+  tâche existante. Décision : garder l’action demandée seule, sans doublon note/tâche.
+- Tests : `AiChat.test.tsx` (tâche créée : bouton note absent ; note créée : bouton note présent),
+  `e2e/ai-chat.spec.ts` (le parcours de création de tâche ne clique plus « Ouvrir la note »).
+- Validation : `./scripts/check.sh` vert le 2026-12-03 avec **2 428 tests**, dont un échec
+  attendu (395 API · 1 703 front · 49 desktop · 60 scripts · 45 Worker · 11 relais · 143 navigateur ·
+  22 Electron).
+
 ## Actions GitHub, archivage immédiat et assistant — 2026-12-02, v0.100.0
 
 - **GitHub.** Commentaires Markdown sur les PR et issues. Fusion classique ou squash selon

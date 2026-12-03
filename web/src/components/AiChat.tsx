@@ -1033,7 +1033,8 @@ function ChatProposalRow({ item, navigation, onApply, onIgnore }: {
     : proposal.kind === 'create_task_note' ? proposal.taskTitle : proposal.title;
   const retry = item.status === 'failed';
   const taskId = result?.taskId;
-  const entryId = result?.entryId;
+  // Une tâche créée s’ouvre par sa carte : sa note liée n’est pas proposée séparément.
+  const entryId = proposal.kind === 'create_task' ? undefined : result?.entryId;
   const sharedPath = result?.sharedPath;
   return (
     <li className={'ai-action-row' + (item.status === 'ignored' ? ' is-ignored' : '')}>
