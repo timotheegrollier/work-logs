@@ -1,6 +1,6 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
-## Vue d’ensemble : valider une tâche retire son suivi IA — 2026-12-03
+## Vue d’ensemble : valider une tâche retire son suivi IA — 2026-12-03, v0.100.2
 
 - Le bouton **✓ Valider** d’une carte de suivi termine la tâche, archive ses documents liés et
   désactive son suivi IA comme le bouton **Désactiver** : `enabled: false`, bilan effacé,
