@@ -497,6 +497,11 @@ Tout poste activé avant le 2026-11-10 est concerné. Aucun mécanisme de migrat
 
   Les conteneurs de recette tournent en root, sans polkit : ils ne peuvent révéler aucun de ces
   défauts. **La seule preuve qui compte est une vraie session graphique.**
+- **Relance après mise à jour** (corrigé en 0.100.3) : `app.relaunch()` démarre l'instance suivante
+  avec `NoNewPrivs=1` (mesuré sur Electron 45.5.0). Le `pkexec` de la mise à jour suivante échoue
+  alors en 127 avec « pkexec must be setuid root », jusqu'au prochain lancement depuis le bureau.
+  `desktop/relaunch.mjs` attend la mort du processus puis réexécute le même binaire via un shell
+  détaché ; l'enfant garde `NoNewPrivs=0` et prend le verrou d'instance unique.
 - **« user declined simulation » n'est pas un refus d'autorisation.** L'expression qui qualifiait
   l'échec attrapait `declined`, et annonçait « autorisation administrateur non accordée » à
   quelqu'un à qui aucune fenêtre n'avait rien demandé : deux heures de recherche du mauvais côté.

@@ -1,5 +1,18 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Mise à jour in-app : relancer sans NoNewPrivs — 2026-12-03, v0.101.1
+
+- `app.relaunch()` d'Electron démarre l’instance suivante avec `NoNewPrivs=1` (mesuré sur Electron
+  45.5.0) : au clic suivant sur « Mettre à jour maintenant », `pkexec` échoue avec « pkexec must be
+  setuid root » (code 127), jusqu’au prochain lancement depuis le bureau.
+- `desktop/relaunch.mjs` attend la fin du processus puis réexécute le même binaire via un shell
+  détaché ; l’enfant garde `NoNewPrivs=0` et prend le verrou d’instance unique. Hors Linux,
+  `app.relaunch()` reste utilisé.
+- Tests : `desktop/test/relaunch.test.mjs` (commande, shell détaché, repli hors Linux).
+- Validation : `./scripts/check.sh` vert le 2026-12-03 avec **2 431 tests**, dont un échec attendu
+  (395 API · 1 703 front · 52 desktop · 60 scripts · 45 Worker · 11 relais · 143 navigateur ·
+  22 Electron).
+
 ## Assistant : références, liens et revue du journal
 
 - Les références groupées (« Tâches 1 et 2 ») sont résolues en titres exacts, avec accès aux fiches existantes. L’action de liaison utilise l’association tâche–document existante, après confirmation, sans recréation.

@@ -7,6 +7,7 @@ import { startDesktopServer } from './server.mjs';
 import { createGoogleClient, readDefaultClient } from './google.mjs';
 import { installGoogleView } from './google-view.mjs';
 import { launchDetached, prepareOpenCopy, REFUSED } from './open-file.mjs';
+import { relaunchApp } from './relaunch.mjs';
 import { addressFromPath, connectShare, findFileManager } from './shared-mount.mjs';
 import { checkForUpdate, hasPackageKit, hasPkexec, installedVersionCommand, installKind, installedMatches, isAuthorizationFailure, isNewer, logUpdateEvent, packageManager, parseManagerProgress, pkconProbeOutcome, pkconRefreshArgs, pkconUpdatesArgs, privilegedInstallCommand, releaseAgeMinutes, repoHint, shouldOfferUpdate, startPoll } from './update.mjs';
 // electron-updater est CommonJS : contournement ESM documenté
@@ -264,7 +265,7 @@ async function offerSystemUpdate(found) {
     detail: 'Redémarre pour basculer sur la nouvelle version.',
   });
   if (restart === 0) {
-    app.relaunch();
+    relaunchApp({ app });
     app.quit();
   }
 }

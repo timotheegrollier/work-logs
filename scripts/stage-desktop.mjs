@@ -18,7 +18,7 @@ for (const name of ['api/src', 'api/package.json', 'web/dist']) {
   fs.cpSync(path.join(root, name), path.join(stage, name), { recursive: true });
 }
 fs.mkdirSync(path.join(stage, 'desktop'), { recursive: true });
-for (const name of ['main.mjs', 'preload.cjs', 'server.mjs', 'update.mjs', 'google.mjs', 'google-view.mjs', 'open-file.mjs', 'shared-mount.mjs', 'icon.png'])
+for (const name of ['main.mjs', 'preload.cjs', 'server.mjs', 'update.mjs', 'relaunch.mjs', 'google.mjs', 'google-view.mjs', 'open-file.mjs', 'shared-mount.mjs', 'icon.png'])
   fs.copyFileSync(path.join(root, 'desktop', name), path.join(stage, 'desktop', name));
 // Garde-fou : un module importé par le desktop mais oublié dans la liste donne une
 // application qui ne démarre pas (vu en CI avec `shared-mount.mjs`). On s'arrête ici.
