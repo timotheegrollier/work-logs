@@ -1,6 +1,7 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { getChecklistItems, updateChecklistItems } from '../../api/src/checklist.js';
+import { listItemPositions } from '../../api/src/list-reorder.js';
 
 export { checklistProgress, getChecklistItems, updateChecklistItems, type ChecklistChange, type ChecklistItem } from '../../api/src/checklist.js';
 
@@ -45,6 +46,35 @@ export function renderMarkdown(source: string, options: { interactiveCheckboxes?
       box.removeAttribute('disabled');
     }
   });
+  // Mode Lire : réordonner n'importe quelle liste Markdown, pas seulement les cases.
+  const sourceItems = listItemPositions(source);
+  const renderedItems = [...body.querySelectorAll('li')];
+  if (renderedItems.length === sourceItems.length) {
+    renderedItems.forEach((item, index) => {
+      item.dataset.listIndex = String(index);
+      // Conserver un élément de texte exact pour les requêtes accessibles, malgré les boutons ajoutés.
+      const textSpan = document.createElement('span');
+      textSpan.className = 'list-item-text';
+      for (const node of [...item.childNodes]) {
+        if (node.nodeType === Node.TEXT_NODE && (node.textContent ?? '').trim()) textSpan.appendChild(node);
+      }
+      if (textSpan.childNodes.length) item.appendChild(textSpan);
+      const moves = document.createElement('span');
+      moves.className = 'list-move-controls';
+      for (const [direction, label, title] of [['up', '↑', 'Monter'], ['down', '↓', 'Descendre']] as const) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'list-move';
+        button.dataset.listMove = direction;
+        button.dataset.listMoveIndex = String(index);
+        button.textContent = label;
+        button.title = title;
+        button.setAttribute('aria-label', `${title} l’élément ${index + 1}`);
+        moves.appendChild(button);
+      }
+      item.appendChild(moves);
+    });
+  }
   return body.innerHTML;
 }
 
@@ -139,3 +169,5 @@ export function toggleChecklistItem(source: string, index: number): string {
   const item = getChecklistItems(source)[index];
   return item ? updateChecklistItems(source, [{ index, checked: !item.checked }]) : source;
 }
+
+export { reorderMarkdownListItem } from '../../api/src/list-reorder.js';

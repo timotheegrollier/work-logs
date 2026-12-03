@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { api, COLUMNS, PRIORITIES, dayLabel, formatSize, googleHelpUrl, isFollowed, subtasksMd, type Attachment, type Category, type Entry, type EntrySummary, type Project, type Priority, type RichDocument, type Status, type Task, type TaskMetadata } from '../lib';
 import { AiCancelled, aiUnavailableMessage, canUseAi, completeNote, draftProcedure, noteCompletionContext, parseChecklist, proofreadEntry, readAiSettings, suggestEntryTasks, suggestProcedure, suggestSubtasks, type AiWorkContext, type DraftedProcedure, type ExtractedAction } from '../ai-suggest';
 import { loadAiContext, selectedAiContext } from '../ai-context';
-import { checklistProgress, insertCodeFence, renderAiProposal, renderMarkdown, toggleChecklistItem } from '../markdown';
+import { checklistProgress, insertCodeFence, renderAiProposal, renderMarkdown, reorderMarkdownListItem, toggleChecklistItem } from '../markdown';
 import { markdownToRich, richToMarkdown } from '../rich-markdown';
 import { deleteAttachmentQuestion, downloadAttachment } from '../attachment-download';
 import { Autosave } from '../autosave';
@@ -259,6 +259,15 @@ export function EntryEditor({
   const onPreviewChecklistClick = (e: React.MouseEvent<HTMLElement>) => {
     if (writing || draft.content_json || syncing) return;
     const target = e.target as HTMLElement;
+    const move = target.closest<HTMLButtonElement>('button[data-list-move]');
+    if (move) {
+      e.preventDefault();
+      const index = Number(move.dataset.listMoveIndex);
+      const direction = move.dataset.listMove;
+      if (!Number.isInteger(index) || index < 0 || (direction !== 'up' && direction !== 'down')) return;
+      update({ content_md: reorderMarkdownListItem(draftRef.current.content_md, index, direction) });
+      return;
+    }
     if (target.tagName !== 'INPUT' || (target as HTMLInputElement).type !== 'checkbox') return;
     e.preventDefault();
     const index = Number(target.dataset.checklistIndex);

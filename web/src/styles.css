@@ -2866,6 +2866,29 @@ button:disabled {
   list-style: none;
   margin-left: -1.25em;
 }
+/* Réordonner une liste directement en mode Lire, sans mode Écrire. */
+.list-move-controls {
+  display: inline-flex;
+  gap: 0.15em;
+  margin-left: 0.4em;
+  vertical-align: middle;
+}
+.list-move {
+  width: 1.4em;
+  height: 1.4em;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  line-height: 1;
+}
+.list-move:hover,
+.list-move:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 .prose blockquote {
   margin: 1.2em 0;
   padding: 0.1em 0 0.1em 1.1em;

@@ -270,3 +270,15 @@ describe('checklists Markdown', () => {
     expect(checklistProgress('- [x] Tous faits')).toBe(100);
   });
 });
+
+describe('réordonnancement de liste en mode Lire', () => {
+  test('ajoute des boutons monter/descendre sur toutes les listes Markdown', () => {
+    const html = renderMarkdown('- a\n1. b\n', { interactiveCheckboxes: true });
+    const body = new DOMParser().parseFromString(html, 'text/html').body;
+    const items = [...body.querySelectorAll('li')];
+    expect(items.length).toBe(2);
+    expect(items.every((item) => item.querySelector('[data-list-move="up"]') && item.querySelector('[data-list-move="down"]'))).toBe(true);
+    expect(body.querySelector('[data-list-move-index="0"]')).toBeTruthy();
+    expect(body.querySelector('[data-list-move-index="1"]')).toBeTruthy();
+  });
+});
