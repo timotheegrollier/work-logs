@@ -1,6 +1,6 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
-## Actions GitHub, archivage immédiat et assistant — 2026-12-02
+## Actions GitHub, archivage immédiat et assistant — 2026-12-02, v0.100.0
 
 - **GitHub.** Commentaires Markdown sur les PR et issues. Fusion classique ou squash selon
   le dépôt, avec confirmation et vérification du commit de tête. Les écritures passent
@@ -14,7 +14,7 @@
   [workflow Cloudflare](https://github.com/timotheegrollier/work-logs/actions/runs/46929067419).
   Une requête synthétique courte a reçu `OK` en SSE avec GPT-OSS 20B en 0,49 s.
   `/ai/status` indique les deux fournisseurs configurés et `/token` répond.
-- **Validation.** Les trois volets de `./scripts/check.sh` sont verts sur la v0.99.0, avec
+- **Validation.** Les trois volets de `./scripts/check.sh` sont verts sur la v0.100.0, avec
   2 427 tests dont un échec attendu (395 API, 1 702 front, 49 desktop, 60 scripts, 45 Worker,
   11 relais, 143 navigateur, 22 Electron).
 
