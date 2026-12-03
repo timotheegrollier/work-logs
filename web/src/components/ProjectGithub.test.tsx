@@ -188,7 +188,7 @@ test('connecter un compte GitHub montre le code d’appareil et github.com, puis
     await waitFor(() => expect(listed).toHaveBeenCalledTimes(2));
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     await act(async () => { answer({ accounts: [...accounts.accounts, { login: 'neo', active: false, ok: true }], chosen: 'neo' }); });
-    expect(await account.findByText('Compte neo connecté : WorkLogs lit maintenant avec lui.')).toBeInTheDocument();
+    expect(await account.findByText('WorkLogs utilise maintenant le compte neo.')).toBeInTheDocument();
     await waitFor(() => expect(account.getByLabelText('Compte GitHub de WorkLogs')).toHaveValue('neo'));
     expect(list).toHaveBeenCalledTimes(2);
   } finally {
@@ -238,8 +238,10 @@ test('le filtre d’état et la recherche par étiquette, branche ou numéro se 
   expect(list).toHaveBeenCalledTimes(1);
 });
 
+const headSha = 'a'.repeat(40);
 const pullDetail: GithubPullDetail = {
   body: 'Description de la pull request.',
+  status: 'open', headSha, mergeMethods: ['merge', 'squash'],
   checks: [{ name: 'Linux / tests', status: 'failure', url: 'https://github.com/Timo/worklogs/actions/runs/42' }],
   reviews: [{ author: 'alice', state: 'approved', url: null, date: '2026-11-20T10:00:00Z' }],
   files: [{ path: 'src/panneau.ts', status: 'modified', additions: 16, deletions: 7 }],
@@ -307,4 +309,111 @@ test('une erreur de rubrique se réessaie et le raccourci ouvre la rubrique sur 
   expect(await screen.findByRole('link', { name: '#12 Ajoute la liaison' })).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(list).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ['Fusionner', 'merge'],
+  ['Fusionner et compacter', 'squash'],
+] as const)('« %s » confirme la PR ciblée puis actualise son état et son filtre', async (action, method) => {
+  vi.spyOn(api, 'githubList').mockResolvedValue(pulls);
+  vi.spyOn(api, 'githubPullDetail').mockResolvedValue(pullDetail);
+  const merge = vi.spyOn(api, 'githubMergePull').mockResolvedValue({ merged: true, sha: 'b'.repeat(40) });
+  render(panel());
+
+  const filter = screen.getByRole('combobox', { name: 'Filtrer par état' });
+  fireEvent.change(filter, { target: { value: 'open' } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Détails de #12 Ajoute la liaison' }));
+  fireEvent.click(await screen.findByRole('button', { name: action }));
+  const confirm = screen.getByRole('group', { name: `${action} « #12 Ajoute la liaison » dans main ?` });
+  expect(merge).not.toHaveBeenCalled();
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Annuler' }));
+  expect(merge).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: action }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmer la fusion' }));
+
+  expect(await screen.findByText('« #12 Ajoute la liaison » a été fusionnée.')).toBeInTheDocument();
+  expect(merge).toHaveBeenCalledExactlyOnceWith(linked.id, pulls.repo, 12, method, headSha);
+  expect(screen.queryByRole('link', { name: '#12 Ajoute la liaison' })).not.toBeInTheDocument();
+  fireEvent.change(filter, { target: { value: 'merged' } });
+  expect(screen.getByRole('link', { name: '#12 Ajoute la liaison' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Confirmer la fusion' })).not.toBeInTheDocument();
+});
+
+test('un commit changé impose une actualisation et une nouvelle confirmation avant de fusionner', async () => {
+  const latestSha = 'c'.repeat(40);
+  vi.spyOn(api, 'githubList').mockResolvedValue(pulls);
+  vi.spyOn(api, 'githubPullDetail')
+    .mockResolvedValueOnce({ ...pullDetail, mergeMethods: ['squash'] })
+    .mockResolvedValue({ ...pullDetail, headSha: latestSha, mergeMethods: ['squash'] });
+  const merge = vi.spyOn(api, 'githubMergePull')
+    .mockRejectedValueOnce(new ApiError('La pull request a changé.', 'GITHUB_STALE_PULL'))
+    .mockResolvedValue({ merged: true, sha: 'b'.repeat(40) });
+  render(panel());
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Détails de #12 Ajoute la liaison' }));
+  const squash = await screen.findByRole('button', { name: 'Fusionner et compacter' });
+  expect(screen.queryByRole('button', { name: 'Fusionner' })).not.toBeInTheDocument();
+  fireEvent.click(squash);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmer la fusion' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('La pull request a changé.');
+  expect(screen.queryByRole('button', { name: 'Fusionner et compacter' })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Actualiser la pull request' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Fusionner et compacter' }));
+  expect(merge).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmer la fusion' }));
+  expect(await screen.findByText('« #12 Ajoute la liaison » a été fusionnée.')).toBeInTheDocument();
+  expect(merge).toHaveBeenLastCalledWith(linked.id, pulls.repo, 12, 'squash', latestSha);
+});
+
+test('le détail devenu un brouillon ou sans méthode autorisée ne propose pas de fusion', async () => {
+  vi.spyOn(api, 'githubList').mockResolvedValue(pulls);
+  const detail = vi.spyOn(api, 'githubPullDetail')
+    .mockResolvedValueOnce({ ...pullDetail, status: 'draft' })
+    .mockResolvedValue({ ...pullDetail, mergeMethods: [] });
+  render(panel());
+
+  const toggle = await screen.findByRole('button', { name: 'Détails de #12 Ajoute la liaison' });
+  fireEvent.click(toggle);
+  expect(await screen.findByText(pullDetail.body!)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Fusionner/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Commenter #12 Ajoute la liaison' })).toBeInTheDocument();
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  expect(await screen.findByText(pullDetail.body!)).toBeInTheDocument();
+  expect(detail).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('button', { name: /^Fusionner/ })).not.toBeInTheDocument();
+});
+
+test.each(['pulls', 'issues'] as const)('un commentaire sur %s garde son brouillon en cas de refus et confirme sa publication', async (section) => {
+  const item = { ...pulls.items[0], state: 'fermée', status: 'closed', comments: 2 };
+  vi.spyOn(api, 'githubList').mockImplementation(async (_projectId, currentSection) => ({ repo: pulls.repo, section: currentSection, items: [item] }));
+  const post = vi.spyOn(api, 'githubPostComment')
+    .mockRejectedValueOnce(new Error('GitHub refuse le commentaire.'))
+    .mockResolvedValue({ url: 'https://github.com/Timo/worklogs/pull/12#issuecomment-42' });
+  render(panel());
+  if (section === 'issues') fireEvent.click(screen.getByRole('button', { name: 'Issues' }));
+
+  const toggle = await screen.findByRole('button', { name: 'Commenter #12 Ajoute la liaison' });
+  fireEvent.click(toggle);
+  const field = screen.getByRole('textbox', { name: 'Commentaire' });
+  const submit = screen.getByRole('button', { name: 'Publier le commentaire' });
+  expect(field).toHaveFocus();
+  fireEvent.change(field, { target: { value: ' \n ' } });
+  expect(submit).toBeDisabled();
+  const body = 'Merci.\n\n    npm test\n';
+  fireEvent.change(field, { target: { value: body } });
+  fireEvent.click(submit);
+  expect(await screen.findByRole('alert')).toHaveTextContent('GitHub refuse le commentaire.');
+  expect(field).toHaveValue(body);
+  fireEvent.click(submit);
+
+  expect(await screen.findByText('Commentaire publié.')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Voir le commentaire sur GitHub' })).toHaveAttribute('href', 'https://github.com/Timo/worklogs/pull/12#issuecomment-42');
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(post).toHaveBeenLastCalledWith(linked.id, pulls.repo, 12, body);
+  expect(screen.getByTitle('Commentaires')).toHaveTextContent('3 commentaires');
+  expect(toggle).toHaveFocus();
+  fireEvent.click(toggle);
+  expect(screen.getByRole('textbox', { name: 'Commentaire' })).toHaveValue('');
 });

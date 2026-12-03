@@ -172,3 +172,74 @@ test('GitHub : seule la colonne défile sur une longue liste de pull requests', 
     await request.delete(`/api/projects/${id}`);
   }
 });
+
+test('GitHub : publie sur une PR et une issue, puis confirme une fusion qui compacte les commits', async ({ page, request }) => {
+  const name = 'Actions GitHub E2E';
+  const created = await request.post('/api/projects', { data: { name, github_repo: repo } });
+  expect(created.ok()).toBe(true);
+  const { id } = await created.json();
+  const headSha = 'a'.repeat(40);
+  const issueTitle = '#8 Préparer la documentation';
+  const issueUrl = `https://github.com/${repo}/issues/8`;
+  const calls: { method: string; body: unknown }[] = [];
+
+  try {
+    await page.route(`**/api/projects/${id}/github/pulls`, (route) => route.fulfill({ json: pullList }));
+    await page.route(`**/api/projects/${id}/github/pulls/42`, (route) => route.fulfill({ json: {
+      body: null, headSha, status: 'open', mergeMethods: ['merge', 'squash'],
+      checks: [], reviews: [], files: [],
+      checksCount: 0, reviewsCount: 0, filesCount: 0,
+    } }));
+    await page.route(`**/api/projects/${id}/github/issues`, (route) => route.fulfill({ json: {
+      repo, section: 'issues', items: [{ id: '8', number: 8, title: 'Préparer la documentation', url: issueUrl, state: 'fermée', author: null, date: null, ref: null, comments: 0 }],
+    } }));
+    await page.route(`**/api/projects/${id}/github/issues/*/comments`, (route) => {
+      const request = route.request();
+      const number = request.url().split('/').at(-2);
+      calls.push({ method: `${request.method()} ${number}`, body: request.postDataJSON() });
+      return route.fulfill({ status: 201, json: { url: `${number === '42' ? url : issueUrl}#issuecomment-1` } });
+    });
+    await page.route(`**/api/projects/${id}/github/pulls/42/merge`, (route) => {
+      const request = route.request();
+      calls.push({ method: `${request.method()} fusion`, body: request.postDataJSON() });
+      return route.fulfill({ json: { merged: true, sha: 'b'.repeat(40) } });
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem('worklogs-show-github', '1');
+      localStorage.setItem('worklogs-show-procedures', '0');
+    });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.goto('/');
+    await page.getByRole('group', { name: 'Filtrer par projet' }).getByRole('button', { name }).click();
+    const panel = page.getByRole('region', { name: `GitHub du projet ${name}` });
+
+    await panel.getByRole('button', { name: `Commenter ${pullTitle}` }).click();
+    await panel.getByRole('textbox', { name: 'Commentaire' }).fill('Recette validée.');
+    await panel.getByRole('button', { name: 'Publier le commentaire' }).click();
+    await expect(panel.getByRole('link', { name: 'Voir le commentaire sur GitHub' })).toHaveAttribute('href', `${url}#issuecomment-1`);
+
+    await panel.getByRole('button', { name: 'Issues', exact: true }).click();
+    await panel.getByRole('button', { name: `Commenter ${issueTitle}` }).click();
+    await panel.getByRole('textbox', { name: 'Commentaire' }).fill('Documentation prête.');
+    await panel.getByRole('button', { name: 'Publier le commentaire' }).click();
+    await expect(panel.getByRole('link', { name: 'Voir le commentaire sur GitHub' })).toHaveAttribute('href', `${issueUrl}#issuecomment-1`);
+
+    await panel.getByRole('button', { name: 'Pull requests' }).click();
+    await panel.getByRole('button', { name: `Détails de ${pullTitle}` }).click();
+    await panel.getByRole('button', { name: 'Fusionner et compacter' }).click();
+    const prompt = panel.getByRole('group', { name: `Fusionner et compacter « ${pullTitle} » dans main ?` });
+    await expect(prompt).toBeVisible();
+    expect(calls).toHaveLength(2);
+    await prompt.getByRole('button', { name: 'Confirmer la fusion' }).click();
+    await expect(panel.getByText(`« ${pullTitle} » a été fusionnée.`)).toBeVisible();
+    await expect(panel.getByRole('listitem').filter({ has: page.getByRole('link', { name: pullTitle }) })
+      .getByText('Fusionnée', { exact: true })).toBeVisible();
+    expect(calls).toEqual([
+      { method: 'POST 42', body: { repo, body: 'Recette validée.' } },
+      { method: 'POST 8', body: { repo, body: 'Documentation prête.' } },
+      { method: 'PUT fusion', body: { repo, method: 'squash', sha: headSha } },
+    ]);
+  } finally {
+    await request.delete(`/api/projects/${id}`);
+  }
+});

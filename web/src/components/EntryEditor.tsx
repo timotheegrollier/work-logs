@@ -59,6 +59,8 @@ export function EntryEditor({
   linkedTasks = [],
   tasks = [],
   onChanged,
+  onArchive,
+  onCompleteTask,
   onSharedChanged,
   onDeleted,
   onTaskCreated,
@@ -67,6 +69,7 @@ export function EntryEditor({
   autoFocusTitle = false,
   editRequest = 0,
   compact = false,
+  hidden = false,
 }: {
   tabs?: EntrySummary[];
   onSelectTab?: (id: string) => void;
@@ -77,6 +80,8 @@ export function EntryEditor({
   /** Toutes les tâches, pour lier l'entrée à des existantes (miroir du lieur de la carte). */
   tasks?: { id: string; title: string; status: Status }[];
   onChanged: () => void;
+  onArchive?: (id: string) => Promise<Entry>;
+  onCompleteTask?: (task: TaskMetadata, action: () => Promise<TaskMetadata>) => Promise<TaskMetadata>;
   onSharedChanged?: () => void;
   onDeleted: () => void;
   onTaskCreated?: () => void;
@@ -87,6 +92,7 @@ export function EntryEditor({
   editRequest?: number;
   /** Téléphone : date, projet, catégorie et actions se replient derrière leur résumé (§53). */
   compact?: boolean;
+  hidden?: boolean;
 }) {
   const [draft, setDraft] = useState({
     title: entry.title,
@@ -357,8 +363,9 @@ export function EntryEditor({
   // locale d'un document Google ne touche jamais le fichier distant.
   const toggleArchive = async () => {
     try {
-      await autosave.flush();
-      const updated = await api.updateEntry(entry.id, { archived: archived ? 0 : 1 });
+      const archive = !archived && onArchive;
+      if (!archive) await autosave.flush();
+      const updated = await (archive ? archive(entry.id) : api.updateEntry(entry.id, { archived: archived ? 0 : 1 }));
       setArchived(updated.archived ?? 0);
       onChanged();
     } catch (e) {
@@ -792,13 +799,13 @@ export function EntryEditor({
       }
     }
   };
-  const changeTask = async (action: () => Promise<TaskMetadata | null>) => {
+  const changeTask = async (action: () => Promise<TaskMetadata | null>, flush = true) => {
     if (taskBusy) return;
     setTaskBusy(true);
     setTaskMessage('');
     setError('');
     try {
-      await autosave.flush();
+      if (flush) await autosave.flush();
       const updated = await action();
       onTaskChanged?.(entry.id, updated);
     } catch (e) {
@@ -897,7 +904,7 @@ export function EntryEditor({
   };
 
   return (
-    <section className={'editor' + (googleSync ? ' google-editor' : '') + (nativeGoogle ? ' has-google-native' : '')} aria-label="Entrée">
+    <section className={'editor' + (googleSync ? ' google-editor' : '') + (nativeGoogle ? ' has-google-native' : '')} aria-label="Entrée" hidden={hidden}>
       {Boolean(archived) && (
         <p className="notice no-print" role="status">
           <b>Document archivé.</b> Il ne figure plus que dans les Archives du journal ; « Désarchiver » le remet en place.
@@ -1027,7 +1034,9 @@ export function EntryEditor({
           <label>Statut de la tâche
             <select disabled={taskBusy} value={task.status} onChange={(event) => {
               const status = event.target.value as Status;
-              void changeTask(() => api.updateTask(task.id, { status }));
+              const update = () => api.updateTask(task.id, { status });
+              if (status === 'done' && onCompleteTask) void changeTask(() => onCompleteTask(task, update), false);
+              else void changeTask(update);
             }}>
               {COLUMNS.map((column) => <option key={column.id} value={column.id}>{column.label}</option>)}
             </select>

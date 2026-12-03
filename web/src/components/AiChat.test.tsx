@@ -220,12 +220,25 @@ describe('assistant : conversation', () => {
     const pending = streamingAnswer();
     say('Résume la réunion');
     await waitFor(() => expect(ask).toHaveBeenCalledOnce());
-    await pending.partial('Le compte rendu');
-    expect(log().getByText('Le compte rendu')).toBeInTheDocument();
-    expect(chat().queryByRole('status')).not.toBeInTheDocument();
+    await pending.partial('**Le compte rendu**');
+    expect(log().getByText('Le compte rendu').tagName).toBe('STRONG');
+    expect(chat().getByRole('status')).toHaveTextContent('Rédaction de la réponse…');
+    await pending.partial('**Le compte rendu** est presque prêt.');
+    expect(await log().findByText('est presque prêt.', { exact: false })).toBeVisible();
     await pending.resolve(answer({ reply: 'Le compte rendu est prêt.' }));
     expect(await log().findByText('Le compte rendu est prêt.')).toBeInTheDocument();
     expect(log().queryByText('Le compte rendu')).not.toBeInTheDocument();
+  });
+
+  test('un repli local garde les résultats et permet de relancer la même demande', async () => {
+    render(<Host />);
+    await answered(answer({ reply: 'La recherche locale a trouvé un document.', notice: 'Service WorkLogs indisponible.', usedAi: false }), 'Retrouve le planning');
+    expect(chat().getByRole('status')).toHaveTextContent('Service WorkLogs indisponible.');
+    ask.mockResolvedValueOnce(answer({ reply: 'Le planning est prêt.' }));
+    fireEvent.click(chat().getByRole('button', { name: 'Réessayer la demande' }));
+    expect(await log().findByText('Le planning est prêt.')).toBeVisible();
+    expect(ask.mock.calls[1][1].text).toBe('Retrouve le planning');
+    expect(log().queryByText('La recherche locale a trouvé un document.')).not.toBeInTheDocument();
   });
 
   test('l’historique ne contient que les échanges où le modèle a répondu', async () => {

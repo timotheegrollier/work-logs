@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { createPortal } from 'react-dom';
 import { aiUsageLabel } from '../ai-budget';
 import { AI_USED_EVENT, aiModelName } from '../ai-status';
-import { applyChatProposal, askAssistant, chatStarters, MAX_CHAT_MESSAGE, type ChatHistoryItem, type ChatProposal, type ChatQuestion, type ChatStarter } from '../ai-chat';
+import { applyChatProposal, askAssistant, chatStarters, isProjectTaskIdeasRequest, MAX_CHAT_MESSAGE, MORE_PROJECT_TASK_IDEAS_PROMPT, PROJECT_TASK_IDEAS_PROMPT, type ChatHistoryItem, type ChatProposal, type ChatQuestion, type ChatStarter } from '../ai-chat';
 import { chatAttachmentBytes, createChatLink, MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_BYTES, readChatAttachment, type ChatAttachment } from '../ai-chat-attachments';
 import { AiCancelled, aiDailyDefault, isLocalOnlyAi, readAiSettings, truncate } from '../ai-suggest';
 import { COLUMNS, type Task } from '../lib';
@@ -39,7 +39,10 @@ const conversationTitle = (session: ChatSession) => session.title
   || truncate(session.turns[0]?.question ?? '', 80)
   || truncate(session.turns[0]?.attachments?.[0]?.name ?? '', 80)
   || conversationName(session.id);
-const conversationActivity = (session: ChatSession) => isRunning(session) ? 'Recherche en cours' : isApplying(session) ? 'Écriture en cours' : '';
+function conversationActivity(session: ChatSession) {
+  if (isRunning(session)) return session.turns.at(-1)?.live ? 'Rédaction en cours' : 'Recherche en cours';
+  return isApplying(session) ? 'Écriture en cours' : '';
+}
 
 const PROPOSAL_WORDS: Record<ChatProposalItem['status'], string> = { open: 'proposée', applying: 'en cours', applied: 'appliquée', ignored: 'ignorée', failed: 'échouée' };
 const CHAT_ICONS = {
@@ -117,7 +120,6 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
   const [attachmentFeedback, setAttachmentFeedback] = useState<Record<number, AttachmentFeedback>>({});
   const pendingProposals = useRef(new Set<string>());
   const writeQueue = useRef<Promise<void> | null>(null);
-  const partialAt = useRef(new Map<number, number>());
   const lastTurnId = useRef(0);
   const lastSessionId = useRef(1);
   const [sessions, renderSessions] = useState(() => [newSession(1)]);
@@ -318,9 +320,13 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
       const shown = [...tasks, ...documents, ...(sharedDocuments ?? [])].map(({ title }) => `[affiché] « ${title} »`);
       const createdTasks = proposals.flatMap(({ result, proposal }) =>
         proposal.kind === 'create_task' && result?.taskId ? [{ id: result.taskId, title: proposal.title }] : []);
+      const proposedProjectTasks = isProjectTaskIdeasRequest(turn.question)
+        ? proposals.flatMap(({ proposal }) => proposal.kind === 'create_task' ? [{ title: proposal.title, project_id: proposal.project_id }] : [])
+        : [];
       return [{ role: 'user', text: turn.question, ...(turn.attachments?.length && { attachments: turn.attachments }) }, {
         role: 'assistant', text: [...actions, ...shown, reply].join('\n'), ...(usedSharedContent && { sharedContent: true }),
         ...(createdTasks.length > 0 && { createdTasks }),
+        ...(proposedProjectTasks.length > 0 && { proposedProjectTasks }),
         ...(question && { question }),
         ...(consultedLinks && { consultedLinks }),
       }];
@@ -335,6 +341,18 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
     requests.current.set(sessionId, { controller, turnId: id });
     const isCurrent = () => requests.current.get(sessionId)?.controller === controller;
     const activity: string[] = [];
+    let previewTimer: number | undefined;
+    let previewAt = 0;
+    let queuedPreview = '';
+    let visiblePreview = '';
+    const showPreview = () => {
+      window.clearTimeout(previewTimer);
+      previewTimer = undefined;
+      if (!isCurrent() || queuedPreview === visiblePreview) return;
+      visiblePreview = queuedPreview;
+      previewAt = visiblePreview ? Date.now() : 0;
+      patch({ live: visiblePreview });
+    };
     try {
       const { proposals, conversationTitle: title, ...answer } = await askAssistant({ ...readAiSettings(), signal: controller.signal }, {
         text, history, projectId, categoryId, openTitle,
@@ -351,11 +369,11 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
         },
         onPartial: (text) => {
           if (!isCurrent()) return;
-          const now = Date.now();
-          // Une remise à zéro (nouvelle étape) passe tout de suite, sans attendre le suivant.
-          if (text && now - (partialAt.current.get(id) ?? 0) < STREAM_PREVIEW_MS) return;
-          partialAt.current.set(id, now);
-          patch({ live: text });
+          queuedPreview = text;
+          const delay = STREAM_PREVIEW_MS - (Date.now() - previewAt);
+          // La remise à zéro passe tout de suite. Un morceau arrivé trop tôt est gardé pour le rendu suivant.
+          if (!text || delay <= 0) showPreview();
+          else previewTimer ??= window.setTimeout(showPreview, delay);
         },
       });
       if (isCurrent()) {
@@ -370,7 +388,7 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
     } catch (cause) {
       if (isCurrent()) patch(cause instanceof AiCancelled ? { stopped: true, live: undefined } : { error: (cause as Error).message || 'La demande à l’assistant a échoué.', live: undefined });
     } finally {
-      partialAt.current.delete(id);
+      window.clearTimeout(previewTimer);
       if (isCurrent()) {
         requests.current.delete(sessionId);
         clearProgress(id);
@@ -635,7 +653,7 @@ function ChatPane({
 }) {
   const logRef = useRef<HTMLDivElement>(null);
   const lastAnswerRef = useRef<HTMLDivElement>(null);
-  const lastSeen = useRef<{ id: number; busy: boolean }>(undefined);
+  const lastSeen = useRef<{ id: number; busy: boolean; live: boolean }>(undefined);
   const following = useRef(true);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const filesRef = useRef<HTMLInputElement>(null);
@@ -645,6 +663,7 @@ function ChatPane({
   const { id, turns, draft, draftAttachments, allowSharedContent } = session;
   const lastTurn = turns.at(-1);
   const lastTurnId = lastTurn?.id;
+  const liveReply = lastTurn?.live;
   const linkFieldId = `ai-chat-link-${id}`;
   const busy = isRunning(session);
   const activity = conversationActivity(session);
@@ -668,15 +687,15 @@ function ChatPane({
       const answer = lastAnswerRef.current;
       const end = log.scrollHeight - log.clientHeight;
       // Pour une réponse plus haute que le fil, conserver son début à l’écran.
-      const start = answer && !busy
+      const start = answer && !busy && !previous?.live
         ? log.scrollTop + answer.getBoundingClientRect().top - log.getBoundingClientRect().top - 16
         : end;
       log.scrollTop = Math.min(start, end);
       following.current = nearLastMessage(log);
     }
     setShowJump(!nearLastMessage(log));
-    lastSeen.current = { id: lastTurnId, busy };
-  }, [lastTurnId, busy, progress, hidden]);
+    lastSeen.current = { id: lastTurnId, busy, live: Boolean(liveReply) };
+  }, [lastTurnId, busy, progress, liveReply, hidden]);
   useEffect(() => {
     const log = logRef.current;
     if (hidden || !log?.firstElementChild || typeof ResizeObserver === 'undefined') return;
@@ -726,7 +745,12 @@ function ChatPane({
               <div className="ai-chat-empty">
                 <ChatMark welcome />
                 <h4 className="ai-chat-empty-title">Par où commencer ?</h4>
-                <p>Retrouve tes tâches, tes notes et tes procédures. Rien n’est écrit sans ton clic.</p>
+                <button className="ghost ai-chat-project-ideas" type="button" disabled={reading}
+                  onClick={() => { focusField(); onSend(PROJECT_TASK_IDEAS_PROMPT); }}>
+                  <span className="ai-chat-starter-icon"><ChatIcon name="sparkle" /></span>
+                  <span><strong>Proposer des tâches</strong><small>À partir des titres de tes projets, tâches et notes. Rien n’est écrit sans ton clic.</small></span>
+                  <ChatIcon name="next" />
+                </button>
                 {/* La clé rejoue l’entrée animée des cartes à chaque tirage. */}
                 <ul className="ai-chat-suggestions" aria-label="Demandes suggérées" key={starters.round}>
                   {starters.items.map(({ prompt, icon }, index) => (
@@ -748,6 +772,8 @@ function ChatPane({
               const { answer } = turn;
               const latest = turn === lastTurn;
               const reply = answer?.reply !== answer?.question?.text ? answer?.reply : undefined;
+              const projectIdeas = isProjectTaskIdeasRequest(turn.question);
+              const localFallback = Boolean(answer && !answer.usedAi && answer.notice);
               const targets = (answer?.proposals ?? []).map((item, index) => ({ item, index })).filter(({ item }) => item.status === 'open' || item.status === 'failed');
               // Une action appliquée doit rester visible : on ne régénère que ce qui n’a rien écrit.
               const canRegenerate = latest && !busy && !reading && !answer?.proposals.some(({ status }) => status === 'applied' || status === 'applying');
@@ -759,15 +785,15 @@ function ChatPane({
                   </div>
                   <div className="ai-chat-answer" ref={latest ? lastAnswerRef : undefined}>
                     <div className="ai-chat-answer-header"><ChatMark /><span>Assistant</span></div>
-                    {latest && busy && !answer && (turn.live
-                      ? <div className="ai-chat-live">
-                        <p>{turn.live}</p>
-                        <span className="ai-chat-live-caret" aria-hidden="true" />
-                      </div>
-                      : <div className="ai-chat-working" role="status">
+                    {latest && busy && !answer && <>
+                      <div className={'ai-chat-working' + (turn.live ? ' is-writing' : '')} role="status">
                         <span className="ai-chat-dots" aria-hidden="true"><i /><i /><i /></span>
-                        <span className="ai-chat-working-label" key={progress}>{progress ?? 'L’assistant cherche et prépare sa réponse…'}</span>
-                      </div>)}
+                        <span className="ai-chat-working-label" key={turn.live ? 'writing' : progress}>{turn.live ? 'Rédaction de la réponse…' : progress ?? 'L’assistant cherche et prépare sa réponse…'}</span>
+                      </div>
+                      {turn.live && <div className="ai-chat-live" aria-hidden="true" inert>
+                        <ChatReply reply={turn.live} />
+                      </div>}
+                    </>}
                     {(turn.error || turn.stopped) && (
                       <div className="ai-chat-error">
                         {turn.error ? <p className="error" role="alert">{turn.error}</p> : <p className="ai-hint">Demande arrêtée.</p>}
@@ -778,7 +804,7 @@ function ChatPane({
                     )}
                     {answer && <>
                       {reply && <ChatReply reply={reply} />}
-                      {answer.notice && <p className="notice">{answer.notice}</p>}
+                      {answer.notice && <p className="notice" role={localFallback ? 'status' : undefined}>{answer.notice}</p>}
                       {answer.question && <ChatQuestionCard question={answer.question}
                         onReply={latest && !busy && !reading ? (choice) => {
                           focusField();
@@ -801,9 +827,13 @@ function ChatPane({
                       </div>}
                       {(reply || canRegenerate || Boolean(answer.activity?.length)) && <div className="ai-chat-reply-actions">
                         {reply && <CopyChatReply reply={reply} />}
-                        {canRegenerate && <button className="ghost" type="button" aria-label="Régénérer la réponse" title="Régénérer la réponse"
+                        {canRegenerate && !(projectIdeas && answer.usedAi) && <button className="ghost" type="button" aria-label={localFallback ? 'Réessayer la demande' : 'Régénérer la réponse'}
                           onClick={() => { focusField(); onRetry(turn); }}>
-                          <ChatIcon name="refresh" /><span>Régénérer</span>
+                          <ChatIcon name="refresh" /><span>{localFallback ? 'Réessayer la demande' : 'Régénérer'}</span>
+                        </button>}
+                        {latest && projectIdeas && answer.usedAi && !busy && !reading && <button className="ghost" type="button"
+                          onClick={() => { focusField(); onSend(MORE_PROJECT_TASK_IDEAS_PROMPT); }}>
+                          <ChatIcon name="refresh" /><span>Autres propositions de tâches</span>
                         </button>}
                         {Boolean(answer.activity?.length) && (
                           <details className="ai-chat-activity">

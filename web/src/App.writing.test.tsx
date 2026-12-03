@@ -214,16 +214,16 @@ describe('écrire une entrée', () => {
 
     await user.selectOptions(status, 'done');
     // Terminer archive la note de la tâche ; la rouvrir la fait revenir.
+    expect(screen.queryByRole('region', { name: 'Entrée' })).not.toBeInTheDocument();
     await waitFor(() => expect(row(api.db, 'SELECT status, archived FROM entries WHERE id=?', 'en_context')).toEqual({ status: 'done', archived: 1 }));
-    expect(within(taskProgress).queryByRole('progressbar')).not.toBeInTheDocument();
     // Terminée, la note rejoint les Archives du journal (§84), seule place hors de la liste « Terminé ».
     await user.click(await within(journal()).findByText('Archives'));
-    expect(await within(journal()).findByText('Contexte de réunion')).toBeInTheDocument();
-    await user.selectOptions(status, 'doing');
+    await user.click(await within(journal()).findByText('Contexte de réunion'));
+    await user.selectOptions(await screen.findByLabelText('Statut de la tâche'), 'doing');
     await waitFor(() => expect(row(api.db, 'SELECT status, archived FROM entries WHERE id=?', 'en_context')).toEqual({ status: 'doing', archived: 0 }));
     await waitFor(() => expect(within(journal()).queryByText('Contexte de réunion')).not.toBeInTheDocument());
 
-    await user.click(within(taskProgress).getByRole('button', { name: 'Retirer le suivi de tâche' }));
+    await user.click(within(editor()).getByRole('button', { name: 'Retirer le suivi de tâche' }));
     expect(await within(editor()).findByRole('button', { name: 'Suivre comme tâche' })).toBeVisible();
     expect(row(api.db, 'SELECT COUNT(*) n FROM tasks').n).toBe(0);
     expect(within(editor()).getByText('Relire le compte rendu.')).toBeVisible();
@@ -1101,11 +1101,26 @@ describe('écrire une entrée', () => {
         { id: 'en_new', title: 'En cours', date: '2026-06-01' },
       ],
     });
+    api.db.prepare('UPDATE entries SET pinned=1 WHERE id=?').run('en_old');
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const updateEntry = clientApi.updateEntry;
+    vi.spyOn(clientApi, 'updateEntry').mockImplementation(async (id, body) => {
+      if (body.archived === 1) await pending;
+      return updateEntry(id, body);
+    });
     render(<App />);
 
-    await user.click(await within(journal()).findByText('Vieux dossier'));
+    const pinned = await within(journal()).findByRole('region', { name: 'Épinglées' });
+    await user.click(within(pinned).getByText('Vieux dossier'));
     await user.click(await screen.findByRole('button', { name: 'Archiver' }));
+    try {
+      expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', 'en_old').archived).toBe(0);
+      expect(within(journal()).queryByText('Vieux dossier')).not.toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Entrée' })).not.toBeInTheDocument();
+    } finally { release(); }
     await waitFor(() => expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', 'en_old').archived).toBe(1));
+    await waitFor(() => expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue('En cours'));
 
     // Masqué du journal, sans rien détruire : les Archives le proposent.
     await waitFor(() => expect(within(journal()).queryByText('Vieux dossier')).not.toBeInTheDocument());
@@ -1117,6 +1132,7 @@ describe('écrire une entrée', () => {
     await user.click(await screen.findByRole('button', { name: 'Désarchiver' }));
     await waitFor(() => expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', 'en_old').archived).toBe(0));
     await waitFor(() => expect(within(journal()).queryByText('Archives')).not.toBeInTheDocument());
+    expect(within(await within(journal()).findByRole('region', { name: 'Épinglées' })).getByText('Vieux dossier')).toBeInTheDocument();
   });
 
   test('épingle une note depuis le journal et la remonte en tête', async () => {
@@ -1144,6 +1160,24 @@ describe('écrire une entrée', () => {
     await user.click(await screen.findByRole('button', { name: /Épinglée/ }));
     await waitFor(() => expect(row(api.db, 'SELECT pinned FROM entries WHERE id=?', 'en_old').pinned).toBe(0));
     await waitFor(() => expect(within(journal()).queryByRole('region', { name: 'Épinglées' })).not.toBeInTheDocument());
+  });
+
+  test('un archivage refusé réaffiche la note et le texte saisi', async () => {
+    seedData(api.db, { entries: [{ id: 'en_keep', title: 'Note à garder' }] });
+    const updateEntry = clientApi.updateEntry;
+    vi.spyOn(clientApi, 'updateEntry').mockImplementation((id, body) => body.archived === 1
+      ? Promise.reject(new Error('Archivage refusé.')) : updateEntry(id, body));
+    render(<App />);
+
+    await screen.findByDisplayValue('Note à garder', {}, { timeout: 3000 });
+    fireEvent.click(within(editor()).getByRole('button', { name: 'Écrire' }));
+    fireEvent.change(within(editor()).getByLabelText('Contenu en Markdown'), { target: { value: 'Texte à garder' } });
+    fireEvent.click(within(editor()).getByRole('button', { name: 'Archiver' }));
+
+    expect(await screen.findByText('Archivage refusé.')).toBeInTheDocument();
+    expect(within(journal()).getByText('Note à garder')).toBeInTheDocument();
+    expect(screen.getByLabelText('Contenu en Markdown')).toHaveValue('Texte à garder');
+    expect(row(api.db, 'SELECT archived, content_md FROM entries WHERE id=?', 'en_keep')).toEqual({ archived: 0, content_md: 'Texte à garder' });
   });
 
   test('ouvre l’aperçu d’une pièce jointe sans la télécharger', async () => {

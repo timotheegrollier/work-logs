@@ -4067,7 +4067,7 @@ il choisit Mistral puis Groq, Gemini et Gemma restant en secours.
 > chaque demande dès la première (`429 rate_limited 1300`, aucune demande servie), et Timo ne veut
 > pas payer. Chaîne : GPT-OSS 120B et Llama 3.3 70B chez Groq, puis Gemini, puis Gemma 4. Le
 > secret `MISTRAL_API_KEY` n'est plus lu ; le supprimer du Worker.
-## 101. Un dépôt GitHub par projet, lu en lecture seule depuis le poste — 2026-11-24
+## 101. Un dépôt GitHub par projet, accessible depuis le poste — 2026-11-24
 
 **Décision.** Chaque projet peut être relié à un dépôt GitHub (`projects.github_repo`, forme
 `propriétaire/dépôt`). La colonne « GitHub » (desktop seulement) affiche ses pull requests,
@@ -4116,6 +4116,14 @@ revue et volumes de changements quand ces informations sont disponibles. Le dét
 est lu à l'ouverture de sa carte et annulé quand elle se replie ou disparaît. Les cartes
 proposent une copie du lien, et chaque rubrique garde un accès à sa page complète sur GitHub.
 
+**Actions sur les issues et les PR, le 2026-12-02.** Les cartes acceptent un commentaire Markdown,
+y compris sur une issue fermée ou une PR fusionnée. L’envoi conserve le brouillon en cas d’erreur.
+Le détail d’une PR ouverte propose la fusion ou la fusion avec compactage selon les réglages
+connus du dépôt. La confirmation désigne la PR et la branche cible. WorkLogs envoie à GitHub
+le SHA du dernier commit consulté. Si la branche source a avancé, GitHub refuse la fusion et
+WorkLogs demande une actualisation suivie d’une nouvelle confirmation. Les écritures passent
+par le même compte GitHub CLI et vérifient que le projet est toujours relié au dépôt affiché.
+
 **Pourquoi.** Le lecteur de liens (§89) passe déjà par GitHub CLI sur ce poste ; le dépôt reste
 ainsi privé sans nouvelle identification. Le lien se range sur le projet, comme les dossiers
 partagés. Le normaliseur `api/src/github-repo.js` est un module pur, partagé avec la PWA.
@@ -4123,7 +4131,8 @@ partagés. Le normaliseur `api/src/github-repo.js` est un module pur, partagé a
 **Limites.** Sans compte choisi, `gh` lit avec le compte **actif** de GitHub CLI. Un compte sans
 accès au dépôt reçoit un 404 de GitHub, affiché « inaccessible au compte connecté dans GitHub CLI » ;
 le panneau « Compte GitHub » s'ouvre alors. Jusqu'au 2026-11-26, le code de sortie numérique de `gh` faisait planter ce tri : seul
-le message générique « impossible de lire ce contenu » apparaissait. Lecture seule, bornée (30 éléments par rubrique, sortie et délai limités). Pas de
+le message générique « impossible de lire ce contenu » apparaissait. Les lectures restent bornées
+à 30 éléments par rubrique, avec sortie et délai limités. Pas de
 GitHub dans la PWA : `localApi.githubList` renvoie `GITHUB_UNAVAILABLE`, ni interrupteur ni colonne.
 Toutes les colonnes ouvertes ensemble (Journal, écriture, GitHub, Procédures) tiennent dès
 1024 px, au prix d'une colonne Journal étroite ; c'est pourquoi GitHub reste masqué par défaut.
@@ -4318,6 +4327,28 @@ nouveau destinataire : la compression est sur l’appareil, le flux va au même 
 (requête `stream`, aperçu, repli JSON, refus du flux, suffixes), `ai-chat.test.ts` (aperçu, réparation unique,
 plafonds), `AiChat.test.tsx` (bulle live remplacée), `image-compress.test.ts`,
 `oauth-proxy/worker.test.mjs` (flux Groq, repli Gemma, validation de `stream`).
+
+### Propositions de tâches et démarrage du flux — 2026-12-02
+
+**Proposer des tâches** envoie, au clic, un catalogue borné de titres et de statuts au
+service IA choisi. Le projet filtré suffit. Sur « Tout », la génération couvre jusqu’à
+six projets récents. Le modèle propose jusqu’à quatre tâches. WorkLogs vérifie le projet
+et les titres, y compris les propositions de la même conversation, puis présente les
+brouillons à appliquer. Les demandes rapides issues du tirage local (§103) restent
+disponibles à côté.
+
+Le Worker choisit GPT-OSS 20B pour les réponses texte courtes à faible effort et GPT-OSS
+120B pour le parcours complet. Avant d’accepter un flux, il attend du contenu exploitable.
+Un échec de démarrage passe au modèle suivant dans un budget de 20 s sur les 38 s du
+Worker. Les tentatives qui échouent sont consignées dans **Modèles et quotas**. Une
+réponse commencée garde sa source. Un échec HTTP temporaire avant le flux peut être
+rejoué une fois par l’assistant dans son délai initial, avec `Retry-After` lorsque le
+délai annoncé permet de réessayer aussitôt. Le client garde le motif retourné par le
+Worker et présente les résultats locaux avec **Réessayer la demande**.
+
+La phase de rédaction reste visible pendant le flux. Le Markdown de l’aperçu suit la même
+mise en forme que la réponse finale, et le défilement suit la rédaction si le lecteur est
+resté en bas du fil.
 
 ## 105. Épingler les notes et remonter les épinglées — 2026-12-02
 

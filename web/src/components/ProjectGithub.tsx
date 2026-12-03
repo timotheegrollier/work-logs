@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, type GithubAccounts, type GithubList, type GithubLogin, type GithubSection, type Project, type Task } from '../lib';
+import { api, type GithubAccounts, type GithubItem, type GithubList, type GithubLogin, type GithubSection, type Project, type Task } from '../lib';
 
 import { GithubIcon } from './GithubIcon';
 import { FILTER_STATES, GITHUB_SECTIONS, GithubItemRow, githubItemLabel, githubStatus, stateLabel } from './GithubItemRow';
@@ -110,7 +110,7 @@ function GithubAccount({ onChanged }: { onChanged: () => void }) {
           Connecter un compte GitHub
         </button>
       )}
-      {login?.state === 'done' && <p className="ai-hint" role="status">Compte {login.account} connecté : WorkLogs lit maintenant avec lui.</p>}
+      {login?.state === 'done' && <p className="ai-hint" role="status">WorkLogs utilise maintenant le compte {login.account}.</p>}
       {login?.state === 'failed' && <p className="error" role="alert">{login.error}</p>}
       {error && <p className="error" role="alert">{error}</p>}
     </section>
@@ -138,6 +138,7 @@ export function ProjectGithub({ project, tasks, onChanged, onOpenTask, onCreateT
   const [query, setQuery] = useState('');
   const [stateFilter, setStateFilter] = useState('');
   const [expandedPull, setExpandedPull] = useState<string | null>(null);
+  const [mergeNotice, setMergeNotice] = useState<{ repo: string; label: string } | null>(null);
   const reread = useCallback(() => setRevision((value) => value + 1), []);
 
   useEffect(() => {
@@ -191,13 +192,20 @@ export function ProjectGithub({ project, tasks, onChanged, onOpenTask, onCreateT
     setQuery('');
     setStateFilter('');
     setExpandedPull(null);
+    setMergeNotice(null);
     setError('');
+  }
+
+  function updateItem(item: GithubItem, update: (current: GithubItem) => GithubItem) {
+    setList((current) => current && current.repo === repo && current.section === section
+      ? { ...current, items: current.items.map((row) => row.id === item.id ? update(row) : row) }
+      : current);
   }
 
   // Le rapprochement historique par titre permet aussi de retrouver les tâches existantes.
   const trackedTask = (label: string) => tasks.find((task) => task.project_id === project.id && fold(task.title) === fold(label));
   const { label: sectionLabel, icon: sectionIcon } = GITHUB_SECTIONS[section];
-  const items = list?.section === section ? list.items : [];
+  const items = list?.repo === repo && list.section === section ? list.items : [];
   const states = [...new Set([...FILTER_STATES[section], ...items.map(githubStatus).filter(Boolean)])];
   const terms = fold(query).split(/\s+/).filter(Boolean);
   const results = items.filter((item) => {
@@ -268,6 +276,7 @@ export function ProjectGithub({ project, tasks, onChanged, onOpenTask, onCreateT
                 <span>Sur GitHub</span><GithubIcon name="external" />
               </a>
             </div>
+            {mergeNotice?.repo === repo && <p role="status" className="github-message">« {mergeNotice.label} » a été fusionnée.</p>}
             {listError && (
               <div className="github-message">
                 <p role="alert">{listError}</p>
@@ -289,8 +298,18 @@ export function ProjectGithub({ project, tasks, onChanged, onOpenTask, onCreateT
                   const tracked = followable ? trackedTask(label) : undefined;
                   const state = githubStatus(item);
                   return (
-                    <GithubItemRow key={item.id} item={item} section={section} projectId={project.id} expanded={expandedPull === item.id}
-                      onToggle={() => setExpandedPull((previous) => previous === item.id ? null : item.id)}>
+                    <GithubItemRow key={item.id} item={item} section={section} projectId={project.id} repo={repo}
+                      expanded={expandedPull === item.id} onToggle={() => setExpandedPull((previous) => previous === item.id ? null : item.id)}
+                      onRefresh={reread}
+                      onCommented={() => {
+                        if (item.comments == null) return;
+                        const nextCount = item.comments + 1;
+                        updateItem(item, (current) => ({ ...current, comments: Math.max(current.comments ?? 0, nextCount) }));
+                      }}
+                      onMerged={() => {
+                        updateItem(item, (current) => ({ ...current, status: 'merged', state: 'fusionnée', mergeStatus: null }));
+                        setMergeNotice({ repo, label });
+                      }}>
                       {tracked ? (
                         <button type="button" className="ghost github-task" aria-label={`Ouvrir la tâche ${label}`}
                           onClick={() => onOpenTask(tracked)}>

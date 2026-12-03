@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { pacificDay, readAiUsage, recordAiUsage, saveDailyLimit } from './ai-budget';
-import { applyChatProposal, askAssistant, chatStarters, MAX_CHAT_MESSAGE, streamReplyText, type ChatProposal } from './ai-chat';
+import { applyChatProposal, askAssistant, chatStarters, MAX_CHAT_MESSAGE, MORE_PROJECT_TASK_IDEAS_PROMPT, PROJECT_TASK_IDEAS_PROMPT, streamReplyText, type ChatProposal } from './ai-chat';
 import { createChatLink, MAX_CHAT_ATTACHMENTS, type ChatAttachment } from './ai-chat-attachments';
 import { saveProjectAiBrief } from './ai-context';
 import { AiCancelled, DEFAULT_AI_ENDPOINT, DEFAULT_AI_MODEL, GEMINI_AI_ENDPOINT, localToday, resetAiFallbackMemory, saveGoogleAiConsent, type AiSettings } from './ai-suggest';
@@ -74,6 +74,41 @@ const titles = (prompt: string, heading = 'Tâches') => lines(prompt, heading).m
 const legacyGeminiModel = 'gemini-3-flash-preview';
 const ask = (input: Partial<Parameters<typeof askAssistant>[1]> = {}, options: AiSettings = settings) => askAssistant(options, { text: 'bonjour', history: [], projectId: '', ...input });
 const json = (value: unknown) => JSON.stringify(value);
+
+describe('propositions de tâches pour les projets', () => {
+  test('utilise les titres du projet affiché et ne propose que des tâches nouvelles et valides', async () => {
+    const state = mockState({
+      projects: [project('p1', 'Atelier'), project('p2', 'Dossier confidentiel')],
+      entries: [entry('n1', { project_id: 'p1', title: 'Retour de maintenance', excerpt: 'Texte à garder local' }),
+        entry('n2', { project_id: 'p1', title: 'Ancienne note', archived: 1 })],
+      tasks: [task('t1', { project_id: 'p1', title: 'Réparer la pompe' }), task('t2', { project_id: 'p2', title: 'Tâche hors périmètre' })],
+    });
+    const idea = (title: string, project = 'P1') => ({ kind: 'create_task', project, title, content: 'Vérifier la pression relevée après le dernier entretien.' });
+    const calls = stubAi(json({ reply: 'Une vérification peut aider l’Atelier.', actions: [
+      idea('Reparer la pompe !'), idea('Planifier une visite'), idea('Relancer le dossier', 'P2'),
+      { kind: 'update_task', n: 1, status: 'done' }, idea('Mesurer la pression au redémarrage'),
+      idea('Mesurer la pression au redémarrage !'),
+    ] }));
+    const result = await ask({ text: MORE_PROJECT_TASK_IDEAS_PROMPT, projectId: 'p1', history: [{
+      role: 'assistant', text: 'Historique hors sujet', proposedProjectTasks: [{ title: 'Planifier une visite', project_id: 'p1' }],
+    }] });
+    expect(state).toHaveBeenCalledOnce();
+    expect(calls).toHaveLength(1);
+    expect(user(calls[0])).toContain('Retour de maintenance');
+    expect(user(calls[0])).toContain('Planifier une visite');
+    expect(user(calls[0])).not.toMatch(/Texte à garder local|Ancienne note|Dossier confidentiel|Tâche hors périmètre|Historique hors sujet/);
+    expect(result.proposals).toEqual([expect.objectContaining({
+      kind: 'create_task', project_id: 'p1', title: 'Mesurer la pression au redémarrage', status: 'todo', due_date: null,
+    })]);
+  });
+
+  test('évite un appel quand aucun projet n’est disponible', async () => {
+    mockState();
+    const calls = stubAi();
+    expect(await ask({ text: PROJECT_TASK_IDEAS_PROMPT })).toMatchObject({ usedAi: false, proposals: [], reply: expect.stringContaining('Aucun projet') });
+    expect(calls).toHaveLength(0);
+  });
+});
 
 describe('suggestions d’accueil', () => {
   const prompts = (items: { prompt: string }[]) => items.map(({ prompt }) => prompt);

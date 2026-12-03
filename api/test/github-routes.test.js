@@ -5,7 +5,7 @@ import http from 'node:http';
 import express from 'express';
 import { registerGithubRoutes } from '../src/github-routes.js';
 import { startApi } from './helpers.js';
-import { createGithubPullReader, createGithubRepoReader } from '../src/github-links.js';
+import { createGithubPullReader, createGithubRepoReader, createGithubWriter } from '../src/github-links.js';
 
 const address = 'https://github.com/Murgat-Ingenierie/deployer';
 
@@ -166,12 +166,116 @@ test('le détail GitHub résout le dépôt du projet et bloque les appels non lo
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await response.json(), {
-      body: 'Déploiement', checks: [], reviews: [], files: [{ path: 'script.sh', additions: 1, deletions: 0, status: 'added' }],
+      body: 'Déploiement', headSha: null, status: null, mergeMethods: null,
+      checks: [], reviews: [], files: [{ path: 'script.sh', additions: 1, deletions: 0, status: 'added' }],
       checksCount: 0, reviewsCount: 0, filesCount: 1,
     });
     assert.deepEqual(calls, ['8', '7'].map((number) => ['--raw-field', 'owner=a', '--raw-field', 'repo=b', '--field', `number=${number}`]));
   } finally {
     await new Promise((resolve) => { server.close(resolve); server.closeIdleConnections(); });
     await api.close();
+  }
+});
+
+const headSha = 'a'.repeat(40);
+const mergeSha = 'b'.repeat(40);
+
+async function githubWrites(t, execFile) {
+  const api = await startApi();
+  const project = (await api.post('/api/projects', { name: 'Déploiement', github_repo: 'a/b' })).body;
+  const app = express();
+  app.use(express.json());
+  registerGithubRoutes(app, { db: api.db, writer: createGithubWriter({ execFile, auth: async () => ({ GH_TOKEN: 'compte-test' }) }) });
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise((resolve) => { server.close(resolve); server.closeIdleConnections(); });
+    await api.close();
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const path = `${origin}/api/projects/${project.id}/github`;
+  const request = async (method, endpoint, data, headers = {}) => {
+    const result = await fetch(path + endpoint, { method, headers: { 'Content-Type': 'application/json', Origin: origin, ...headers },
+      body: JSON.stringify({ repo: 'a/b', ...data }) });
+    return { status: result.status, cache: result.headers.get('cache-control'), body: await result.json() };
+  };
+  return {
+    merge: (data, headers, number = 7) => request('PUT', `/pulls/${number}/merge`, { method: 'merge', sha: headSha, ...data }, headers),
+    comment: (number, data, headers) => request('POST', `/issues/${number}/comments`, data, headers),
+    relink: (github_repo) => api.put(`/api/projects/${project.id}`, { github_repo }),
+  };
+}
+
+test('la fusion GitHub transmet le commit attendu et la méthode choisie au compte actif dans WorkLogs', async (t) => {
+  const calls = [];
+  const { merge } = await githubWrites(t, async (file, args, { env, signal }, input) => {
+    assert.equal(file, 'gh');
+    assert.equal(env.GH_TOKEN, 'compte-test');
+    assert.equal(signal.aborted, false);
+    calls.push([args, JSON.parse(input)]);
+    return { stdout: JSON.stringify({ merged: true, sha: mergeSha, message: 'Donnée distante' }) };
+  });
+  for (const method of ['merge', 'squash']) {
+    assert.deepEqual(await merge({ method, repo: 'A/B' }), { status: 200, cache: 'no-store', body: { merged: true, sha: mergeSha } });
+  }
+  assert.deepEqual(calls, ['merge', 'squash'].map((method) => [[
+    'api', '--hostname', 'github.com', '--method', 'PUT', '/repos/a/b/pulls/7/merge',
+    '--header', 'Accept: application/vnd.github+json', '--header', 'Content-Type: application/json', '--input', '-',
+  ], { merge_method: method, sha: headSha }]));
+});
+
+test('la même route publie un commentaire Markdown sur la discussion d’un ticket ou d’une PR', async (t) => {
+  const calls = [];
+  const body = '    du code indenté\n\n**Merci** @equipe\n';
+  const { comment } = await githubWrites(t, async (_file, args, _options, input) => {
+    calls.push([args[4], args[5], args.slice(-2), JSON.parse(input)]);
+    const page = args[5].includes('/7/') ? 'pull/7' : 'issues/21';
+    return { stdout: JSON.stringify({ html_url: `https://github.com/a/b/${page}#issuecomment-1` }) };
+  });
+  for (const [number, page] of [[7, 'pull/7'], [21, 'issues/21']]) {
+    assert.deepEqual(await comment(number, { body }), { status: 201, cache: 'no-store',
+      body: { url: `https://github.com/a/b/${page}#issuecomment-1` } });
+  }
+  assert.deepEqual(calls, [7, 21].map((number) => ['POST', `/repos/a/b/issues/${number}/comments`, ['--input', '-'], { body }]));
+});
+
+test('les écritures GitHub refusent une provenance distante, un dépôt changé et les entrées invalides avant gh', async (t) => {
+  let executions = 0;
+  const { merge, comment, relink } = await githubWrites(t, async () => { executions += 1; });
+  for (const [result, status, code] of [
+    [await merge({}, { 'Sec-Fetch-Site': 'cross-site' }), 403, 'GITHUB_LOCAL_ONLY'],
+    [await comment(21, { body: 'Merci' }, { Origin: 'https://other.example' }), 403, 'GITHUB_LOCAL_ONLY'],
+    [await merge({}, {}, '7%2F8'), 400, 'GITHUB_INVALID_PULL'],
+    [await merge({ method: 'rebase' }), 400, 'GITHUB_INVALID_MERGE_METHOD'],
+    [await merge({ sha: ['a'.repeat(40)] }), 400, 'GITHUB_INVALID_SHA'],
+    [await comment(0, { body: 'Merci' }), 400, 'GITHUB_INVALID_ISSUE'],
+    [await comment(21, { body: ' \n ' }), 400, 'GITHUB_INVALID_COMMENT'],
+    [await comment(21, { body: 'a'.repeat(65_537) }), 400, 'GITHUB_INVALID_COMMENT'],
+  ]) {
+    assert.equal(result.status, status);
+    assert.equal(result.body.code, code);
+  }
+  assert.equal((await relink('a/c')).status, 200);
+  assert.equal((await merge({})).body.code, 'GITHUB_REPO_CHANGED');
+  assert.equal((await comment(21, { body: 'Merci' })).body.code, 'GITHUB_REPO_CHANGED');
+  assert.equal(executions, 0);
+});
+
+test('GitHub signale une fusion périmée ou interdite et un commentaire refusé sans exposer la sortie de gh', async (t) => {
+  const { merge, comment } = await githubWrites(t, async (_file, args) => {
+    const upstream = { 7: 409, 8: 405, 9: 422, 21: 403, 22: 410, 23: 422 }[args[5].split('/')[5]];
+    throw Object.assign(new Error('gh a échoué'), { code: 1, stderr: `gh: détail confidentiel (HTTP ${upstream})` });
+  });
+  for (const [result, status, code] of [
+    [await merge({}), 409, 'GITHUB_STALE_PULL'],
+    [await merge({}, {}, 8), 405, 'GITHUB_MERGE_BLOCKED'],
+    [await merge({}, {}, 9), 422, 'GITHUB_MERGE_BLOCKED'],
+    [await comment(21, { body: 'Merci' }), 403, 'GITHUB_FORBIDDEN'],
+    [await comment(22, { body: 'Merci' }), 410, 'GITHUB_COMMENT_CLOSED'],
+    [await comment(23, { body: 'Merci' }), 422, 'GITHUB_COMMENT_REJECTED'],
+  ]) {
+    assert.equal(result.status, status);
+    assert.equal(result.body.code, code);
+    assert.doesNotMatch(result.body.error, /confidentiel/);
   }
 });

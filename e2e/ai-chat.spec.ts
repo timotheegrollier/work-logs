@@ -176,6 +176,42 @@ test('assistant : tire les suggestions sur l’appareil, en propose d’autres e
   expect(prompts[0]).toContain(`Demande :\n${selected}`);
 });
 
+test('assistant : génère des tâches pour le projet affiché et renouvelle les propositions', async ({ page, request }) => {
+  const project = await post(request, '/api/projects', { name: 'Remise en service du compresseur' });
+  try {
+    const note = await post(request, '/api/entries', { title: 'Relevés de pression après entretien', project_id: project.id, content_md: 'Trois mesures réservées au journal.' });
+    await post(request, '/api/tasks', { title: 'Changer les joints du compresseur', project_id: project.id });
+    await configure(page, project.id, note.id);
+    const first = { kind: 'create_task', project: 'P1', title: 'Relever la pression au redémarrage', content: 'Comparer la mesure avec les relevés après entretien.' };
+    const second = { kind: 'create_task', project: 'P1', title: 'Préparer un test de maintien en pression', content: 'Programmer un contrôle après le changement des joints.' };
+    const prompts = await stubAssistant(page, { reply: 'Je commencerais par un relevé de contrôle.', actions: [first] }, {
+      reply: 'Je propose aussi un test de maintien.', actions: [first, second],
+    });
+    await page.goto('/');
+    await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
+    const chat = assistant(page);
+    await expect(chat).toBeVisible();
+    expect(prompts).toEqual([]);
+    await chat.getByRole('button', { name: /^Proposer des tâches/ }).click();
+    const applyFirst = chat.getByRole('button', { name: /^Appliquer : Créer la tâche « Relever la pression au redémarrage »/ });
+    await expect(applyFirst).toBeVisible();
+    expect(prompts[0]).toContain('Remise en service du compresseur');
+    expect(prompts[0]).toContain('Relevés de pression après entretien');
+    expect(prompts[0]).not.toContain('Trois mesures réservées au journal.');
+    expect((await tasksOf(request, project.id)).map(({ title }) => title)).toEqual(['Changer les joints du compresseur']);
+
+    await chat.getByRole('button', { name: 'Autres propositions de tâches' }).click();
+    await chat.getByRole('button', { name: /^Appliquer : Créer la tâche « Préparer un test de maintien en pression »/ }).click();
+    await expect(chat.getByText('✓ Appliqué', { exact: true })).toBeVisible();
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain(first.title);
+    await expect(applyFirst).toHaveCount(1);
+    expect((await tasksOf(request, project.id)).find(({ title }) => title === second.title)).toMatchObject({ status: 'todo', due_date: null });
+  } finally {
+    await cleanProject(page, request, project.id);
+  }
+});
+
 test('assistant : lit, copie et poursuit une réponse Markdown', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.addInitScript(() => localStorage.setItem('worklogs-ai-key', 'cle-e2e'));

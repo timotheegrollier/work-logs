@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
-import { COLUMNS, PRIORITIES, TASK_VIEWS, api, dayLabel, isOverdue, overviewOrder, priorityLabel, subtasksMd, todayISO, type Category, type Entry, type EntrySummary, type Priority, type Project, type Status, type Task, type TaskView } from '../lib';
+import { COLUMNS, PRIORITIES, TASK_VIEWS, api, dayLabel, isOverdue, overviewOrder, priorityLabel, subtasksMd, todayISO, type Category, type Entry, type EntrySummary, type Priority, type Project, type Status, type Task, type TaskMetadata, type TaskView } from '../lib';
 import { AiCancelled, aiUnavailableMessage, canUseAi, draftProcedure, MAX_SOURCE_DOCUMENTS, prioritizeTasks, readAiSettings, suggestSearchTerms, suggestSubtasks, taskSuggestContext, type AiWorkContext, type DraftedProcedure, type TaskPriorityProposal } from '../ai-suggest';
 import { loadAiContext, readProjectAiBrief, selectedAiContext } from '../ai-context';
 import { findDocuments, type FoundDocument } from '../doc-finder';
@@ -37,6 +37,7 @@ export const TaskBoard = memo(function TaskBoard({
   onOpenShared,
   onProcedureCreated,
   onChanged,
+  onCompleteTask,
   onMerge,
 }: {
   tasks: Task[];
@@ -60,10 +61,12 @@ export const TaskBoard = memo(function TaskBoard({
   /** Procédure tirée d'une tâche par l'IA, créée : l'app l'ouvre. */
   onProcedureCreated: (procedure: Entry) => void;
   onChanged: () => void;
+  onCompleteTask: (task: Task, action: () => Promise<TaskMetadata>) => Promise<TaskMetadata>;
   /** Fusion (§73) : les tâches cochées, lues au moment du clic. */
   onMerge?: (tasks: Task[]) => void;
 }) {
   const [over, setOver] = useState<string | null>(null);
+  const [moveError, setMoveError] = useState('');
   // Filtré sur l'état reçu : une tâche fusionnée ou masquée par un projet sort d'elle-même.
   const [picked, setPicked] = useState<string[]>([]);
   const chosen = tasks.filter((task) => picked.includes(task.id));
@@ -180,14 +183,24 @@ export const TaskBoard = memo(function TaskBoard({
     // Épinglées en tête de chaque colonne ; le glisser-déposer garde ses positions.
     : COLUMNS.map((column) => ({ id: column.id, label: column.label, status: column.id, tasks: tasks.filter((task) => task.status === column.id).sort((a, b) => (b.pinned ?? 0) - (a.pinned ?? 0)) }));
 
+  const complete = async (task: Task, action: () => Promise<TaskMetadata>) => {
+    setMoveError('');
+    try { return await onCompleteTask(task, action); }
+    catch (e) { setMoveError((e as Error).message); throw e; }
+  };
   const drop = async (event: React.DragEvent, status: Status, position: number) => {
     event.preventDefault();
     event.stopPropagation();
     setOver(null);
     const id = event.dataTransfer.getData(DRAG_TYPE);
     if (!id) return;
-    await api.moveTask(id, status, position);
-    onChanged();
+    const task = tasks.find((task) => task.id === id);
+    const move = () => api.moveTask(id, status, position);
+    setMoveError('');
+    try {
+      await (status === 'done' && task && task.status !== 'done' ? complete(task, move) : move());
+      onChanged();
+    } catch (e) { setMoveError((e as Error).message); }
   };
 
   return (
@@ -239,6 +252,7 @@ export const TaskBoard = memo(function TaskBoard({
           </AiMenu>
         </div>
         {prioritizeError && <p className="error" role="alert">{prioritizeError}</p>}
+        {moveError && <p className="error" role="alert">{moveError}</p>}
         {proposal && (
           <div className="ai-proposal" role="region" aria-label="Priorités proposées par l’IA">
             <span>{changes === 0 ? 'L’IA confirme les priorités actuelles.' : `${changes} priorité${changes > 1 ? 's' : ''} à changer`}</span>
@@ -317,6 +331,7 @@ export const TaskBoard = memo(function TaskBoard({
                         onOpenShared={onOpenShared}
                         onProcedureCreated={onProcedureCreated}
                         onChanged={onChanged}
+                        onComplete={(action) => complete(task, action)}
                         current={Boolean(task.entry_id) && task.entry_id === selectedId}
                         picked={picked.includes(task.id)}
                         onPick={onMerge ? (on) => setPicked((current) => on ? [...current, task.id] : current.filter((id) => id !== task.id)) : undefined}
@@ -399,6 +414,7 @@ function TaskCard({
   onOpenShared,
   onProcedureCreated,
   onChanged,
+  onComplete,
   current = false,
   picked = false,
   onPick,
@@ -426,6 +442,7 @@ function TaskCard({
   onOpenShared: (path: string) => void;
   onProcedureCreated: (procedure: Entry) => void;
   onChanged: () => void;
+  onComplete: (action: () => Promise<TaskMetadata>) => Promise<TaskMetadata>;
   /** Sa note est ouverte au centre. */
   current?: boolean;
   picked?: boolean;
@@ -491,6 +508,13 @@ function TaskCard({
     await api.updateTask(task.id, body);
     onChanged();
   };
+  const toggleDone = async () => {
+    if (done) return patch({ status: 'todo' });
+    try {
+      await onComplete(() => api.updateTask(task.id, { status: 'done' }));
+      onChanged();
+    } catch { /* L’erreur reste dans la liste si la carte a été démontée. */ }
+  };
 
   const saveEdit = async () => {
     if (editSaving || (!task.entry_id && !form.title.trim())) return;
@@ -506,7 +530,10 @@ function TaskCard({
       // Au doigt ou au clavier, pas de glisser-déposer : la carte va au bas de sa nouvelle colonne.
       // Seulement si le choix a changé ici : un déplacement fait ailleurs pendant l'édition tient.
       try {
-        if (form.status !== form.status_base) await api.moveTask(task.id, form.status, Number.MAX_SAFE_INTEGER);
+        if (form.status !== form.status_base) {
+          const move = () => api.moveTask(task.id, form.status, Number.MAX_SAFE_INTEGER);
+          await (form.status === 'done' ? onComplete(move) : move());
+        }
       } finally {
         onChanged();
       }
@@ -1088,7 +1115,7 @@ function TaskCard({
           type="checkbox"
           checked={done}
           aria-label={done ? `Rouvrir ${task.title}` : `Terminer ${task.title}`}
-          onChange={() => void patch({ status: done ? 'todo' : 'done' })}
+          onChange={() => void toggleDone()}
         />
         <button className="card-title" type="button" aria-current={current || undefined}
           onClick={task.entry_id ? () => onOpenDocument(task.entry_id, task.project_id) : onEdit}

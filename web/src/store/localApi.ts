@@ -729,6 +729,8 @@ export const localApi: Api = {
     throw new ApiError('GitHub : la liaison et la lecture des dépôts utilisent GitHub CLI sur l’ordinateur, avec l’application desktop.', 'GITHUB_UNAVAILABLE');
   },
   githubPullDetail: githubAccountUnavailable,
+  githubMergePull: githubAccountUnavailable,
+  githubPostComment: githubAccountUnavailable,
   githubAccounts: githubAccountUnavailable,
   chooseGithubAccount: githubAccountUnavailable,
   startGithubLogin: githubAccountUnavailable,

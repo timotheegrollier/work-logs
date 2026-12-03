@@ -154,18 +154,14 @@ de la colonne, dans une section « Épinglées » qui reste au-dessus des jours.
 suit la note ; recliquer la relâche. Les tâches épinglées remontent de la même façon en tête
 de leur liste et gardent le liseré ambré de leur carte.
 
-**Archiver** (bouton dans la barre de l'entrée) range un document hors du journal sans
-rien détruire : les tâches liées gardent leur contexte et **Supprimer** n'est pas appelé.
-Terminer une tâche archive sa note et ses documents de référence, sauf ceux qui portent
-eux-mêmes le suivi d’une autre tâche. La rouvrir fait revenir sa note dans le journal ; les
-références restent archivées. Les archives se déplient
-en bas de la colonne de gauche, par jour comme le journal ;
-**Désarchiver** remet le document à sa place. Même geste pour un document Google :
-l'archiver le masque de l'application locale en conservant le fichier distant, tandis
-que **Supprimer** ne retire que la copie locale (jamais le fichier Google).
-Un document archivé ne s'ouvre jamais tout seul, même en changeant de projet : il faut
-aller le chercher dans les Archives, et il s'affiche alors sous le bandeau
-« Document archivé ».
+**Archiver**, dans la barre de l’entrée, retire aussitôt la note de la liste active et
+referme son éditeur. Les associations et le contenu sont conservés. Si l’archivage échoue,
+l’entrée réapparaît avec le texte saisi.
+
+Déplie **Archives** en bas de la liste **Notes** pour rouvrir le document, puis clique sur
+**Désarchiver** pour le remettre à sa place. Le même geste s’applique à une copie locale
+de Google Docs et conserve le fichier distant. Pour un document Google, **Supprimer** retire
+la copie locale de WorkLogs.
 
 ### Aide-mémoire Markdown
 
@@ -220,6 +216,11 @@ pas décodés — l'aperçu le dit franchement et renvoie au téléchargement.
   tâche. Elle reprend le projet et la catégorie affichés. Le titre de la carte rouvre la note.
 - **Suivre comme tâche** active le suivi sur la note ouverte et conserve son contenu, ses
   fichiers et son classement. **Retirer le suivi de tâche** conserve la note dans le journal.
+- **Terminer** retire aussitôt la carte des tâches ouvertes et ferme l’éditeur si une de ses
+  notes vient d’être archivée. La tâche rejoint **Terminé**. Sa note et ses références
+  rejoignent **Archives**, à l’exception des notes qui portent une autre tâche. **Rouvrir**
+  rétablit la carte et sa note principale. **Archiver** depuis la note d’une tâche ouverte
+  masque aussi sa carte et conserve son statut. **Désarchiver** la fait revenir.
 - **Avancer** : choisir le **Statut de la tâche** dans la note, ou saisir un **Avancement (%)**
   puis cliquer **Appliquer**. 0 % remet à faire, 1 à 99 % passe en cours et 100 % termine.
   L’avancement suit aussi la note : avec des cases à cocher (`- [ ]`), il vaut la part des
@@ -540,6 +541,12 @@ Chaque message peut contenir jusqu’à cinq pièces et 10 Mio au total. Les pi�
 s’affichent dans le brouillon, avec un bouton pour les retirer. **Envoyer** accepte aussi
 un message composé uniquement de pièces jointes.
 
+Dans une nouvelle conversation, **Proposer des tâches** demande à l’IA jusqu’à quatre
+actions concrètes pour le projet affiché, ou pour les projets récents si le filtre est sur
+« Tout ». La demande utilise les noms des projets, quelques titres de tâches et de notes,
+et les statuts des tâches. **Autres propositions de tâches** relance la génération en
+écartant les titres déjà proposés. Chaque tâche est un brouillon à relire et à appliquer.
+
 - « Mets la tâche de contrôle en cours, donne-lui une échéance vendredi et classe-la dans Infra. »
   L’assistant peut créer, renommer, planifier et classer les tâches, changer leur priorité ou
   leur statut et les épingler. La proposition indique si les documents de référence seront
@@ -585,10 +592,11 @@ Pour résumer la note ouverte ou une note désignée par son titre exact entre g
 WorkLogs lit son texte sur l’appareil avant le premier appel au modèle. Une demande ciblée
 peut ainsi tenir en un seul appel. Un message
 comporte jusqu’à quatre étapes IA selon les lectures nécessaires. La phase en cours
-s’affiche pendant la demande. Déplie **Étapes de l’assistant** dans la réponse pour
-retrouver les recherches, les lectures et les vérifications. Le plafond
-quotidien s’applique aux conversations en parallèle. Si le service est indisponible ou que
-le plafond est atteint, l’assistant affiche les résultats de recherche qu’il a pu obtenir.
+s’affiche pendant la demande et le Markdown prend forme au fil des réponses reçues.
+Déplie **Étapes de l’assistant** pour retrouver les recherches, les lectures et les
+vérifications. Le plafond quotidien s’applique aux conversations en parallèle.
+Si le service est indisponible ou que le plafond est atteint, l’assistant affiche les
+résultats locaux et **Réessayer la demande** relance le même message.
 
 ### Gratuité et plafond quotidien
 
@@ -654,7 +662,7 @@ créer, les renommer (Entrée valide, Échap annule), changer leur couleur, les 
 de sept projets, **Retrouver un projet** filtre la liste. Supprimer un projet ne supprime
 **rien** : les entrées et les tâches restent, simplement détachées.
 
-### Consulter GitHub
+### Consulter et agir sur GitHub
 
 Dans **Panneaux latéraux**, active **GitHub**, puis sélectionne un projet. Si besoin, relie le
 dépôt avec son nom `propriétaire/dépôt` ou son adresse GitHub. Le bouton **Compte GitHub**
@@ -669,6 +677,15 @@ Une carte de PR montre ses branches, son état, l'état de la CI et la décision
 GitHub les fournit. **Détails** affiche la description, les vérifications, les revues et les fichiers
 modifiés. Le titre ouvre l'élément sur GitHub. Le bouton de copie place son adresse dans le
 presse-papiers. **Tâche** suit une PR ou une issue ouverte dans le journal de travail.
+
+Sur une PR ou une issue, **Commenter** ouvre un champ Markdown. **Publier le commentaire**
+envoie le texte avec le compte GitHub sélectionné. WorkLogs affiche un lien vers le commentaire
+une fois publié et conserve le brouillon si l’envoi échoue.
+
+Dans **Détails** d’une PR ouverte, choisis **Fusionner** ou **Fusionner et compacter** selon les
+méthodes permises par le dépôt, puis vérifie la branche cible et confirme. La seconde méthode
+regroupe les commits de la PR en un seul. Si la PR a changé entre-temps, actualise-la avant de
+confirmer à nouveau. GitHub applique les permissions et les règles de protection de la branche.
 
 ## Procédures
 

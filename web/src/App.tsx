@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import './styles.css';
-import { api, emptyDocument, taskViewMatch, todayISO, type AppState, type Entry, type GoogleStatus, type GoogleSyncStatus, type Task, type TaskMetadata, type TaskView } from './lib';
+import { api, emptyDocument, isOverdue, taskViewMatch, todayISO, type AppState, type Entry, type GoogleStatus, type GoogleSyncStatus, type Task, type TaskMetadata, type TaskView } from './lib';
 import { startWebSync, subscribeWebSync } from './store/sync-web';
 import { EntryList } from './components/EntryList';
 import { EntryMerge, TaskMerge } from './components/EntryMerge';
@@ -71,6 +71,14 @@ export default function App() {
   const [sharedRevision, setSharedRevision] = useState(0);
   const bumpShared = useCallback(() => setSharedRevision((n) => n + 1), []);
   const [entry, setEntry] = useState<Entry | null>(null);
+  const entryRef = useRef(entry);
+  entryRef.current = entry;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const [pendingArchives, setPendingArchives] = useState<Map<symbol, { entries: Set<string>; taskId?: string }>>(() => new Map());
+  const pendingEntryIds = useMemo(() => new Set([...pendingArchives.values()].flatMap(({ entries }) => [...entries])), [pendingArchives]);
+  const pendingTaskIds = useMemo(() => new Set([...pendingArchives.values()].map(({ taskId }) => taskId)), [pendingArchives]);
+  const entryArchiving = Boolean(entry && !entry.archived && pendingEntryIds.has(entry.id));
   const [freshEntry, setFreshEntry] = useState(false);
   const [procedureEdit, setProcedureEdit] = useState({ id: '', sequence: 0 });
   // Vue rapide de la liste Tâches (en retard, en cours…) : un filtre d'affichage,
@@ -399,6 +407,14 @@ export default function App() {
   }, [search]);
 
   const latestReload = useRef<() => Promise<void>>(async () => {});
+  const closeArchivedEntry = useCallback((id: string) => {
+    if (selectedRef.current !== id) return;
+    selectedRef.current = null;
+    setSelectedId(null);
+    setEntry((current) => current?.id === id ? null : current);
+    setFreshEntry(false);
+    setProcedureEdit({ id: '', sequence: 0 });
+  }, [setSelectedId]);
   const reload = useCallback(async () => {
     const isCurrent = () => currentFilters.current.query === query && currentFilters.current.projectId === projectId && currentFilters.current.categoryId === categoryId;
     // Une mutation commencée sous l'ancien filtre doit encore rafraîchir l'écran,
@@ -412,9 +428,12 @@ export default function App() {
       fromSync.current = false;
       setStateScope(JSON.stringify([query, projectId, categoryId]));
       setError('');
-      // Une tâche terminée peut archiver l'entrée actuellement ouverte :
-      // actualiser seulement ses métadonnées évite d'écraser un brouillon local.
+      // Une mutation indirecte (assistant, synchronisation) peut archiver la note ouverte.
       const selectedSummary = next.entries.find((e) => e.id === selectedRef.current);
+      const currentEntry = entryRef.current;
+      if (selectedSummary?.archived && currentEntry?.id === selectedSummary.id && !currentEntry.archived) {
+        closeArchivedEntry(selectedSummary.id);
+      }
       if (selectedSummary) {
         setEntry((current) => current && current.id === selectedSummary.id
           ? { ...current, title: selectedSummary.task ? selectedSummary.title : current.title,
@@ -427,15 +446,77 @@ export default function App() {
       // on ouvre la plus récente du journal, sinon une procédure — jamais une archive,
       // qui ne s'ouvre que si on va la chercher dans les Archives. Une note de tâche ouverte
       // vit dans la liste Tâches (§102) : elle ne vient qu'à défaut d'une note libre.
-      const stillThere = next.entries.some((e) => e.id === selectedRef.current || (!categoryId && documentRef.current && e.google_document_id === documentRef.current));
+      const stillThere = selectedRef.current && next.entries.some((e) => e.id === selectedRef.current || (!categoryId && documentRef.current && e.google_document_id === documentRef.current));
       const active = next.entries.filter((e) => !e.archived);
       if (!stillThere) setSelectedId((active.find((e) => e.kind !== 'procedure' && !e.task) ?? active.find((e) => e.kind !== 'procedure') ?? active[0])?.id ?? null);
     } catch {
       if (!isCurrent() || sequence !== reloadSequence.current) return;
       setError('API injoignable. Lance `npm run dev` dans /home/timo/WorkLogs.');
     }
-  }, [query, projectId, categoryId]);
+  }, [query, projectId, categoryId, closeArchivedEntry]);
   latestReload.current = reload;
+  const runArchive = useCallback(async <T extends Entry | TaskMetadata,>(entries: Set<string>, action: () => Promise<T>, taskId?: string) => {
+    const operation = Symbol();
+    setPendingArchives((current) => new Map(current).set(operation, { entries, taskId }));
+    let writing = false;
+    try {
+      await flushPendingSaves();
+      writing = true;
+      const updated = await action();
+      const selected = selectedRef.current;
+      if (selected && entries.has(selected) && !(entryRef.current?.id === selected && entryRef.current.archived)) closeArchivedEntry(selected);
+      setPicked((current) => current.filter((id) => !entries.has(id)));
+      // Une lecture lancée avant cette écriture ne doit pas réafficher les entrées archivées.
+      reloadSequence.current += 1;
+      const completed = taskId ? updated as TaskMetadata : null;
+      const archive = (summary: AppState['entries'][number]) => entries.has(summary.id) ? { ...summary, archived: 1 as const } : summary;
+      setState((current) => {
+        if (!current) return current;
+        const previous = completed && current.tasks.find(({ id }) => id === completed.id);
+        const stats = previous && completed && previous.status !== completed.status ? {
+          ...current.stats,
+          tasks: {
+            ...current.stats.tasks,
+            [previous.status]: current.stats.tasks[previous.status] - 1,
+            [completed.status]: current.stats.tasks[completed.status] + 1,
+          },
+          overdue: current.stats.overdue - Number(isOverdue(previous)) + Number(isOverdue({ ...previous, ...completed })),
+        } : current.stats;
+        return {
+          ...current, stats,
+          entries: current.entries.map(archive),
+          tasks: current.tasks.map((task) => {
+            const taskUpdate = task.id === completed?.id ? completed : null;
+            const hasArchivedDocuments = task.documents.some(({ id }) => entries.has(id));
+            if (!taskUpdate && !hasArchivedDocuments) return task;
+            return { ...task, ...taskUpdate, documents: hasArchivedDocuments ? task.documents.map(archive) : task.documents };
+          }),
+        };
+      });
+      return updated;
+    } catch (error) {
+      // Une réponse perdue peut cacher un archivage réussi. Relire avant de réafficher.
+      if (writing) await latestReload.current();
+      throw error;
+    } finally {
+      setPendingArchives((current) => {
+        const remaining = new Map(current);
+        remaining.delete(operation);
+        return remaining;
+      });
+    }
+  }, [closeArchivedEntry]);
+  const archiveEntry = useCallback((id: string) => runArchive(new Set([id]), () => api.updateEntry(id, { archived: 1 })), [runArchive]);
+  const completeTask = useCallback((task: TaskMetadata, action: () => Promise<TaskMetadata>) => {
+    const current = stateRef.current;
+    const documents = current?.tasks.find(({ id }) => id === task.id)?.documents ?? [];
+    const references = new Set(documents.map(({ id }) => id));
+    const entries = new Set((current?.entries ?? []).filter(({ id, task }) => references.has(id) && !task).map(({ id }) => id));
+    if (task.entry_id) entries.add(task.entry_id);
+    const open = entryRef.current;
+    if (open && !open.task && references.has(open.id)) entries.add(open.id);
+    return runArchive(entries, action, task.id);
+  }, [runArchive]);
   const entryEditorChanged = useCallback(() => {
     entryWriteSequence.current += 1;
     return reload();
@@ -547,7 +628,11 @@ export default function App() {
   // archivées, elles restent dans les archives du journal pour être restaurées.
   // Une note de tâche ouverte vit sur sa carte (§102) : le journal ne la répète pas. Terminée,
   // elle reste dans ses Archives (§84).
-  const journalEntries = useMemo(() => (state?.entries ?? []).filter((e) => e.archived || (!e.task && e.kind !== 'procedure')), [state?.entries]);
+  const entriesInLists = useMemo(() => (state?.entries ?? []).filter((entry) => entry.archived || !pendingEntryIds.has(entry.id)), [state?.entries, pendingEntryIds]);
+  const journalEntries = useMemo(() => entriesInLists.filter((e) => e.archived || (!e.task && e.kind !== 'procedure')), [entriesInLists]);
+  const tasksInList = useMemo(() => (state?.tasks ?? []).filter((task) => !pendingTaskIds.has(task.id) && (
+    task.status === 'done' || (!pendingEntryIds.has(task.entry_id) && !task.documents.some((document) => document.id === task.entry_id && document.archived))
+  )), [state?.tasks, pendingTaskIds, pendingEntryIds]);
   // Une note cochée puis suivie comme tâche quitte le journal : elle ne compte plus dans la fusion.
   const journalPicked = useMemo(() => picked.filter((id) => journalEntries.some((e) => e.id === id)), [picked, journalEntries]);
   const createProcedure = useCallback(async () => {
@@ -607,8 +692,8 @@ export default function App() {
     void reload();
   }, [reload, setSelectedId]);
   const sharedProcedures = useMemo(
-    () => (state?.entries ?? []).filter((entry) => entry.kind === 'procedure' && !entry.archived).map((entry) => ({ id: entry.id, title: entry.title })),
-    [state?.entries],
+    () => entriesInLists.filter((entry) => entry.kind === 'procedure' && !entry.archived).map((entry) => ({ id: entry.id, title: entry.title })),
+    [entriesInLists],
   );
   const sharedDeleted = useCallback((path: string) => {
     // Un fichier, ou un dossier et tout ce qu'il contenait.
@@ -642,7 +727,8 @@ export default function App() {
   const googleSync = entry?.google_sync;
   const siblingTabs = useMemo(() => (googleSync?.tabs || state?.entries.filter(e => e.google_document_id === googleSync?.document_id && e.google_document_id) || [])
     .map(tab => ({ ...tab, ...state?.entries.find(e => e.id === tab.id) }))
-    .sort((a, b) => (a.google_tab_order ?? 0) - (b.google_tab_order ?? 0)), [googleSync, state?.entries]);
+    .filter((tab) => tab.id === entry?.id || (!tab.archived && !pendingEntryIds.has(tab.id)))
+    .sort((a, b) => (a.google_tab_order ?? 0) - (b.google_tab_order ?? 0)), [entry?.id, googleSync, pendingEntryIds, state?.entries]);
   // La vue d'ensemble couvre la page Google : la mise en page du document n'a pas lieu d'être.
   const isGoogleDocument = Boolean(entry?.google_sync) && !overview;
   // Session Google active (pas expirée) : la synchro automatique tourne.
@@ -810,7 +896,7 @@ export default function App() {
     await refreshEditedEntries(proposals.flatMap((proposal) => proposal.kind === 'update_entry' ? [proposal.entryId] : []));
   };
   // Le titre relu, pas celui du chargement : l'entrée a pu être renommée depuis.
-  const openNote = showEditor && !overview && !sharedPath && !merging && !mergingTasks ? entry : undefined;
+  const openNote = showEditor && !overview && !sharedPath && !merging && !mergingTasks && !entryArchiving ? entry : undefined;
   const openNoteTitle = state?.entries.find((candidate) => candidate.id === openNote?.id)?.title ?? openNote?.title;
 
   useEffect(() => {
@@ -861,7 +947,7 @@ export default function App() {
 
   // La colonne GitHub suit le projet du filtre (ou celui de la catégorie choisie).
   // Tâches ouvertes du filtre : le compteur de la bascule annonce ce que la liste montre.
-  const openTaskCount = state?.tasks.filter((task) => task.status !== 'done').length ?? 0;
+  const openTaskCount = tasksInList.filter((task) => task.status !== 'done').length;
   const githubProject = state?.projects.find((project) => project.id === creationProjectId) ?? null;
   const createGithubTask = async (title: string, url: string | null) => {
     if (!githubProject) return;
@@ -884,7 +970,7 @@ export default function App() {
     else revealTask(task);
   };
   const mergeTitle = openNoteTitle ?? entry?.title ?? '';
-  const mergeInto = useMemo(() => (!sharedPath && entry?.task ? { id: entry.id, title: mergeTitle } : null), [sharedPath, entry?.task, entry?.id, mergeTitle]);
+  const mergeInto = useMemo(() => (!sharedPath && !entryArchiving && entry?.task ? { id: entry.id, title: mergeTitle } : null), [sharedPath, entryArchiving, entry?.task, entry?.id, mergeTitle]);
   return (
     <FollowUpProvider state={state} onChanged={reload} onEntriesChanged={refreshEditedEntries}>
     <div className="app" ref={pageRef}>
@@ -1050,8 +1136,8 @@ export default function App() {
               // La recherche relue, pas la saisie : chaque frappe redessinerait toutes les cartes.
               search={query}
               grouped={groupedCategories}
-              tasks={state?.tasks ?? []}
-              entries={state?.entries ?? []}
+              tasks={tasksInList}
+              entries={entriesInLists}
               projectId={projectId}
               projects={state?.projects ?? []}
               view={taskView}
@@ -1063,6 +1149,7 @@ export default function App() {
               onOpenShared={openShared}
               onProcedureCreated={openCreatedProcedure}
               onChanged={reload}
+              onCompleteTask={completeTask}
               onMerge={startTaskMerge}
             />
           </div>
@@ -1079,6 +1166,7 @@ export default function App() {
             <ProjectOverview
               projects={state.projects}
               tasks={state.tasks}
+              visibleTasks={tasksInList}
               entries={state.entries}
               onProject={(id) => void switchProject(id)}
               onTask={revealTask}
@@ -1086,10 +1174,12 @@ export default function App() {
               onClose={() => setOverview(false)}
               onChanged={reload}
               onEntriesChanged={refreshEditedEntries}
+              onArchiveEntry={archiveEntry}
+              onCompleteTask={completeTask}
               missingOpen={missingOpen}
               missingTasks={Math.max(0, state.stats.tasks.todo + state.stats.tasks.doing + state.stats.tasks.done - state.tasks.length)}
               missingEntries={Math.max(0, state.stats.entries - state.entries.length)}
-              advice={<TaskAdvice tasks={state.tasks} projects={state.projects} onTask={revealTask} missingOpen={missingOpen} />}
+              advice={<TaskAdvice tasks={state.tasks} activeTasks={tasksInList} projects={state.projects} onTask={revealTask} missingOpen={missingOpen} />}
             />
           ) : overview ? (
             <section className="editor placeholder" aria-live="polite">Chargement de la vue d’ensemble…</section>
@@ -1104,7 +1194,7 @@ export default function App() {
                 onClose={() => setSharedPath(null)}
               />
             </Suspense>
-          ) : entry && state ? (
+          ) : entry && state ? (<>
             <EntryEditor
               categories={state.categories ?? []}
               key={entry.id}
@@ -1117,8 +1207,11 @@ export default function App() {
               tasks={state.tasks.map((task) => ({ id: task.id, title: task.title, status: task.status }))}
               autoFocusTitle={freshEntry}
               compact={phone}
+              hidden={entryArchiving}
               editRequest={procedureEdit.id === entry.id ? procedureEdit.sequence : 0}
               onChanged={entryEditorChanged}
+              onArchive={archiveEntry}
+              onCompleteTask={completeTask}
               onSharedChanged={bumpShared}
               onTaskCreated={reload}
               onTaskChanged={entryTaskChanged}
@@ -1128,7 +1221,8 @@ export default function App() {
                 reload();
               }}
             />
-          ) : (
+            {entryArchiving && <section className="editor placeholder" role="status">Archivage en cours…</section>}
+          </>) : (
             <section className="editor placeholder">
               <p>Choisis une entrée dans le journal, ou crée-en une nouvelle.</p>
             </section>
@@ -1176,7 +1270,7 @@ export default function App() {
           <ProcedureList
             categories={state?.categories ?? []}
             grouped={groupedCategories}
-            entries={state?.entries ?? []}
+            entries={entriesInLists}
             attachments={state?.procedure_attachments ?? []}
             projects={state?.projects ?? []}
             projectId={projectId}

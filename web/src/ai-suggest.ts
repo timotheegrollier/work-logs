@@ -450,6 +450,11 @@ class AiTryNext extends AiError {
   constructor(message: string, readonly overloaded = false, readonly explains = false, readonly charged = false, readonly retryable = false, readonly absent = false) { super(message); }
 }
 
+/** Échec HTTP temporaire du Worker avant que le flux ne commence. */
+class WorkLogsTemporaryFailure extends AiError {
+  constructor(message: string, readonly retryAfter: number | null) { super(message); }
+}
+
 /** Attente annulable : l'utilisateur qui arrête n'attend pas la fin de la pause. */
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -463,6 +468,7 @@ export const GEMINI_ENDPOINT = /^https:\/\/generativelanguage\.googleapis\.com\/
 const OVERLOADED_MESSAGE = 'Modèle IA surchargé chez le fournisseur : réessaie dans quelques minutes, ou choisis un autre modèle dans ⚙ Paramètres.';
 /** Le temps laissé à une pointe 5xx du fournisseur avant le dernier essai. */
 const OVERLOAD_RETRY_MS = 1_000;
+const WORKLOGS_RETRY_MAX_MS = 3_000;
 const KEY_REFUSED_MESSAGE = 'Clé IA refusée : vérifie-la dans ⚙ Paramètres.';
 /** Message commun quand aucun modèle gratuit n'est disponible sur cet appareil. */
 export function aiUnavailableMessage(feature: string): string {
@@ -484,11 +490,16 @@ const OPENROUTER_CREDIT_MESSAGE = 'OpenRouter demande des crédits pour cette re
 const FREE_QUOTA_MESSAGE = 'Le quota de l’IA gratuite est atteint. Réessaie plus tard.';
 const FREE_UNAVAILABLE_MESSAGE = 'L’IA gratuite est momentanément indisponible. Réessaie plus tard.';
 
+function retryAfterMs(response: Response, now = Date.now()): number | null {
+  const retry = response.headers?.get('Retry-After')?.trim();
+  if (!retry) return null;
+  const delay = /^\d+$/.test(retry) ? Number(retry) * 1_000 : Date.parse(retry) - now;
+  return Number.isFinite(delay) ? Math.max(0, delay) : null;
+}
+
 function rememberAnonymousLimit(model: string, response: Response, message = FREE_QUOTA_MESSAGE): void {
-  const retry = response.headers?.get('Retry-After');
   const now = Date.now();
-  const next = retry && (/^\d+$/.test(retry) ? now + Number(retry) * 1_000 : Date.parse(retry));
-  anonymousCooldowns.set(model, { until: next && Number.isFinite(next) && next > now ? next : now + 60_000, message });
+  anonymousCooldowns.set(model, { until: now + (retryAfterMs(response, now) || 60_000), message });
 }
 
 /** Motif rédigé par le Worker WorkLogs (heure de retour du quota, etc.), sinon `null`. */
@@ -636,17 +647,32 @@ export async function postChatCompletions(
     if (options.media?.some(({ mimeType }) => mimeType === 'application/pdf')) {
       throw new AiError('Le PDF doit être converti en texte avant l’envoi au modèle gratuit.');
     }
-    // Un seul appel : le Worker enchaîne lui-même les modèles gratuits et dit lequel a répondu.
+    // Le Worker enchaîne les modèles. Seul un échec HTTP temporaire avant le début d’un flux
+    // demandé par l’utilisateur justifie un nouvel essai, dans le délai de la même demande.
     const cooldown = anonymousCooldowns.get(DEFAULT_AI_MODEL);
     if (cooldown && cooldown.until > Date.now()) throw new AiError(cooldown.message);
-    try {
-      const content = await postOnce({ ...settings, endpoint: DEFAULT_AI_ENDPOINT }, DEFAULT_AI_MODEL, '', system, user, maxTokens, timeoutMs, options);
-      stopped();
-      return content;
-    } catch (cause) {
-      stopped();
-      if (!(cause instanceof AiTryNext) || (cause.explains && cause.charged)) throw cause;
-      throw new AiError(cause.message);
+    const workerSettings = { ...settings, endpoint: DEFAULT_AI_ENDPOINT };
+    const deadline = Date.now() + timeoutMs;
+    let remaining = timeoutMs;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const content = await postOnce(workerSettings, DEFAULT_AI_MODEL, '', system, user, maxTokens, remaining, options);
+        stopped();
+        return content;
+      } catch (cause) {
+        stopped();
+        if (attempt === 0 && !settings.background && cause instanceof WorkLogsTemporaryFailure) {
+          const delay = cause.retryAfter ?? OVERLOAD_RETRY_MS;
+          if (delay <= WORKLOGS_RETRY_MAX_MS && deadline - Date.now() > delay) {
+            await pause(delay, settings.signal);
+            stopped();
+            remaining = deadline - Date.now();
+            if (remaining > 0) continue;
+          }
+        }
+        if (!(cause instanceof AiTryNext) || (cause.explains && cause.charged)) throw cause;
+        throw new AiError(cause.message);
+      }
     }
   }
   const model = settings.model.trim();
@@ -844,6 +870,12 @@ async function postReserved(
       signal: controller.signal,
     });
     if ([500, 502, 503, 504].includes(res.status)) {
+      if (anonymous) {
+        const message = await workerMessage(res) ?? FREE_UNAVAILABLE_MESSAGE;
+        controller.signal.throwIfAborted();
+        if (streaming) throw new WorkLogsTemporaryFailure(message, retryAfterMs(res));
+        throw new AiError(message);
+      }
       throw new AiTryNext(OVERLOADED_MESSAGE, true, false, false, true);
     }
     if (anonymous && [401, 402, 403, 404, 405].includes(res.status)) {
@@ -895,7 +927,10 @@ async function postReserved(
     // Le début est déjà visible : relancer un autre modèle mélangerait deux réponses.
     if (emitted) throw new AiError('La réponse IA s’est interrompue. Réessaie.');
     // Délai dépassé ≠ hors ligne : le message « injoignable » accusait à tort la connexion.
-    if (controller.signal.aborted) throw new AiTryNext(OVERLOADED_MESSAGE, true);
+    if (controller.signal.aborted) {
+      const message = anonymous ? 'Le service IA WorkLogs n’a pas répondu dans le délai. Réessaie.' : OVERLOADED_MESSAGE;
+      throw new AiTryNext(message, true);
+    }
     if (anonymous) throw new AiTryNext(FREE_UNAVAILABLE_MESSAGE);
     throw new AiError('IA injoignable : hors ligne ou endpoint incorrect.');
   } finally {

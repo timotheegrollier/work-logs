@@ -1,5 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import { api, type GithubItem, type GithubPullDetail, type GithubSection } from '../lib';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { api, ApiError, type GithubItem, type GithubMergeMethod, type GithubPullDetail, type GithubSection } from '../lib';
 import { GithubIcon, type GithubIconName } from './GithubIcon';
 
 export const GITHUB_SECTIONS = {
@@ -94,7 +94,73 @@ function countLabel(shown: number, total: number) {
   return shown < total ? `${shown}/${total}` : String(total);
 }
 
-function GithubPullDetails({ projectId, number, url, id }: { projectId: string; number: number; url: string | null; id: string }) {
+const MERGE_LABELS = { merge: 'Fusionner', squash: 'Fusionner et compacter' };
+const MERGE_METHODS: GithubMergeMethod[] = ['merge', 'squash'];
+
+function GithubPullMerge({ methods, label, base, onMerge, onRefresh }: {
+  methods: GithubMergeMethod[];
+  label: string;
+  base: string | null | undefined;
+  onMerge: (method: GithubMergeMethod) => Promise<void>;
+  onRefresh: () => void;
+}) {
+  const [method, setMethod] = useState<GithubMergeMethod | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
+  const promptId = useId();
+
+  async function confirm() {
+    if (!method || busy) return;
+    setBusy(true);
+    try {
+      await onMerge(method);
+    } catch (cause) {
+      setError((cause as Error).message);
+      setStale(cause instanceof ApiError && cause.code === 'GITHUB_STALE_PULL');
+      setMethod(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="github-write">
+      {method ? (
+        <div role="group" aria-labelledby={promptId} className="github-write">
+          <p id={promptId}>{MERGE_LABELS[method]} « {label} »{base ? <> dans <code>{base}</code></> : ''} ?</p>
+          <div className="github-row-actions">
+            <button type="button" className="task-primary" disabled={busy} onClick={() => void confirm()}>
+              {busy ? 'Fusion en cours…' : 'Confirmer la fusion'}
+            </button>
+            <button type="button" className="ghost" disabled={busy} autoFocus onClick={() => setMethod(null)}>Annuler</button>
+          </div>
+        </div>
+      ) : (
+        <div className="github-row-actions">
+          {stale ? (
+            <button type="button" className="ghost" onClick={onRefresh}>Actualiser la pull request</button>
+          ) : methods.map((option) => (
+            <button type="button" className="ghost" key={option} onClick={() => { setError(''); setMethod(option); }}>
+              <GithubIcon name="merge" /> {MERGE_LABELS[option]}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && <div className="github-message"><p role="alert">{error}</p></div>}
+    </div>
+  );
+}
+
+function GithubPullDetails({ projectId, repo, number, item, id, onMerged, onRefresh }: {
+  projectId: string;
+  repo: string;
+  number: number;
+  item: GithubItem;
+  id: string;
+  onMerged: () => void;
+  onRefresh: () => void;
+}) {
   const [detail, setDetail] = useState<GithubPullDetail | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -107,6 +173,11 @@ function GithubPullDetails({ projectId, number, url, id }: { projectId: string; 
     });
     return () => controller.abort();
   }, [projectId, number, revision]);
+
+  const { url } = item;
+  const sha = detail ? detail.headSha : item.sha;
+  const methods = detail?.mergeMethods ?? MERGE_METHODS;
+  const open = githubStatus(item) === 'open' && (!detail?.status || detail.status === 'open');
 
   return (
     <div className="github-details" id={id}>
@@ -165,20 +236,41 @@ function GithubPullDetails({ projectId, number, url, id }: { projectId: string; 
           </section>
         </>
       )}
+      {(detail || error) && open && sha && /^[a-f0-9]{40}$/i.test(sha) && methods.length > 0 && (
+        <GithubPullMerge key={sha} methods={methods} label={githubItemLabel(item)} base={item.baseRef} onRefresh={onRefresh}
+          onMerge={async (method) => {
+            await api.githubMergePull(projectId, repo, number, method, sha);
+            onMerged();
+          }} />
+      )}
     </div>
   );
 }
 
-export function GithubItemRow({ item, section, projectId, expanded, onToggle, children }: {
+const COMMENT_MAX_LENGTH = 65_536;
+
+export function GithubItemRow({ item, section, projectId, repo, expanded, onToggle, onCommented, onMerged, onRefresh, children }: {
   item: GithubItem;
   section: GithubSection;
   projectId: string;
+  repo: string;
   expanded: boolean;
   onToggle: () => void;
+  onCommented: () => void;
+  onMerged: () => void;
+  onRefresh: () => void;
   children?: ReactNode;
 }) {
   const detailsId = useId();
+  const commentId = useId();
+  const commentButton = useRef<HTMLButtonElement>(null);
   const [feedback, setFeedback] = useState('');
+  const [commentOpen, setCommentOpen] = useState(false);
+  const [body, setBody] = useState('');
+  const [commentBusy, setCommentBusy] = useState(false);
+  const [commentError, setCommentError] = useState('');
+  const [published, setPublished] = useState<{ url: string | null } | null>(null);
+  const commentable = (section === 'pulls' || section === 'issues') && item.number !== null;
   const label = githubItemLabel(item);
   const status = githubStatus(item);
   const { tone, icon } = stateInfo(status);
@@ -199,6 +291,28 @@ export function GithubItemRow({ item, section, projectId, expanded, onToggle, ch
       setFeedback('La copie du lien a échoué.');
     }
   }
+
+  async function publish(event: FormEvent) {
+    event.preventDefault();
+    if (item.number === null || commentBusy || !body.trim() || body.length > COMMENT_MAX_LENGTH) return;
+    setCommentBusy(true);
+    setCommentError('');
+    try {
+      const comment = await api.githubPostComment(projectId, repo, item.number, body);
+      setPublished(comment);
+      setBody('');
+      setCommentOpen(false);
+      onCommented();
+    } catch (cause) {
+      setCommentError((cause as Error).message);
+    } finally {
+      setCommentBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (published && document.activeElement === document.body) commentButton.current?.focus({ preventScroll: true });
+  }, [published]);
 
   return (
     <li className="github-card">
@@ -242,7 +356,7 @@ export function GithubItemRow({ item, section, projectId, expanded, onToggle, ch
         </ul>
       )}
       {!!item.assignees?.length && <div className="github-meta">Assignée à {item.assignees.join(', ')}</div>}
-      {(children || item.url || (section === 'pulls' && item.number !== null)) && (
+      {(children || item.url || commentable) && (
         <div className="github-row-actions">
           {section === 'pulls' && item.number !== null && (
             <button type="button" className="ghost" aria-label={`Détails de ${label}`} aria-expanded={expanded}
@@ -251,6 +365,13 @@ export function GithubItemRow({ item, section, projectId, expanded, onToggle, ch
             </button>
           )}
           {children}
+          {commentable && (
+            <button type="button" className="ghost" ref={commentButton} aria-label={`Commenter ${label}`} aria-expanded={commentOpen}
+              aria-controls={commentOpen ? commentId : undefined} disabled={commentBusy}
+              onClick={() => { setPublished(null); setCommentError(''); setCommentOpen((value) => !value); }}>
+              <GithubIcon name="comment" /> Commenter
+            </button>
+          )}
           {item.url && (
             <button type="button" className="github-icon-button" aria-label={`Copier le lien de ${label}`} title="Copier le lien" onClick={() => void copyLink()}>
               <GithubIcon name={feedback === 'Lien copié.' ? 'check' : 'copy'} />
@@ -259,7 +380,29 @@ export function GithubItemRow({ item, section, projectId, expanded, onToggle, ch
         </div>
       )}
       {feedback && <p role="status" className="github-message">{feedback}</p>}
-      {expanded && item.number !== null && <GithubPullDetails projectId={projectId} number={item.number} url={item.url} id={detailsId} />}
+      {commentOpen && (
+        <form className="github-write" id={commentId} aria-label={`Commentaire sur ${label}`} onSubmit={(event) => void publish(event)}>
+          <label>
+            Commentaire
+            <textarea autoFocus value={body} rows={3} maxLength={COMMENT_MAX_LENGTH} disabled={commentBusy}
+              onChange={(event) => setBody(event.target.value)} />
+          </label>
+          <div className="github-row-actions">
+            <button type="submit" className="task-primary" disabled={commentBusy || !body.trim()}>
+              {commentBusy ? 'Publication…' : 'Publier le commentaire'}
+            </button>
+            <button type="button" className="ghost" disabled={commentBusy}
+              onClick={() => { setCommentOpen(false); commentButton.current?.focus(); }}>Annuler</button>
+          </div>
+          {commentError && <div className="github-message"><p role="alert">{commentError}</p></div>}
+        </form>
+      )}
+      {published && <p role="status" className="github-message">Commentaire publié.
+        {published.url && <> <a href={published.url} target="_blank" rel="noreferrer">Voir le commentaire sur GitHub</a></>}
+      </p>}
+      {expanded && item.number !== null && (
+        <GithubPullDetails projectId={projectId} repo={repo} number={item.number} item={item} id={detailsId} onMerged={onMerged} onRefresh={onRefresh} />
+      )}
     </li>
   );
 }

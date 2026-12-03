@@ -213,7 +213,9 @@ test('la liste des pull requests reste disponible via REST si GraphQL la refuse'
 
 test('le détail d’une PR réunit contrôles, avis et fichiers sans transmettre de diff', async () => {
   const timestamp = '2026-11-21T10:00:00Z';
-  const { pull, calls } = listFixture([{ data: { repository: { pullRequest: {
+  const headSha = 'c'.repeat(40);
+  const { pull, calls } = listFixture([{ data: { repository: { mergeCommitAllowed: false, squashMergeAllowed: true, pullRequest: {
+    headRefOid: headSha, state: 'OPEN', isDraft: false,
     body: 'Déploie le nouveau rapport.\n' + 'x'.repeat(9000), changedFiles: 42,
     files: { nodes: Array.from({ length: 42 }, (_, index) => ({ path: `src/file-${index}.js`, changeType: 'MODIFIED', additions: 2, deletions: 1 })) },
     reviews: { totalCount: 2, nodes: [{ author: { login: 'ana' }, state: 'CHANGES_REQUESTED', submittedAt: timestamp },
@@ -228,6 +230,9 @@ test('le détail d’une PR réunit contrôles, avis et fichiers sans transmettr
   const result = await pull('a/b', '7');
   assert.equal(result.body.length <= 8000, true);
   assert.match(result.body, /Extrait tronqué/);
+  assert.equal(result.headSha, headSha);
+  assert.equal(result.status, 'open');
+  assert.deepEqual(result.mergeMethods, ['squash']);
   assert.deepEqual(result.checks, [
     { name: 'Tests', status: 'success', url: 'https://github.com/a/b/runs/4' },
     { name: 'Analyse', status: 'pending', url: 'https://ci.example/checks/2' },

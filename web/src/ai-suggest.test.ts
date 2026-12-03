@@ -25,6 +25,7 @@ import {
   buildTaskAdvicePrompt,
   cleanProofreadMarkdown,
   cleanSuggestionLines,
+  type AiSettings,
   completeNote,
   draftProcedure,
   extractEntryActions,
@@ -569,6 +570,14 @@ describe('réglages', () => {
 
 describe('IA WorkLogs anonyme', () => {
   const anonymous = { endpoint: DEFAULT_AI_ENDPOINT, model: DEFAULT_AI_MODEL, key: '', profile: '' };
+  const ask = (overrides: Partial<AiSettings> = {}, timeoutMs = 5_000, onDelta: (content: string) => void = vi.fn()) => postChatCompletions(
+    { ...anonymous, ...overrides }, 'l’assistant', 'Consignes', 'Demande', 100, timeoutMs,
+    { stream: true, onDelta },
+  );
+  const temporary = (message: string, retryAfter?: string) => Response.json({ error: { message } }, {
+    status: 503,
+    ...(retryAfter && { headers: { 'Retry-After': retryAfter } }),
+  });
 
   test('le défaut répond sans clé et ne transmet jamais un ancien secret', async () => {
     const fetch = vi.fn(async (_url: string, _init: RequestInit) => aiResponse('Vérifier le dossier'));
@@ -629,6 +638,89 @@ describe('IA WorkLogs anonyme', () => {
     vi.stubGlobal('fetch', fetch);
     await postChatCompletions(anonymous, 'l’assistant', 'Réponds en JSON', 'Alors ?', 300, 1000, { json: true, effort: 'medium' });
     expect(JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({ model: DEFAULT_AI_MODEL, reasoning_effort: 'medium' });
+  });
+
+  test('un flux demandé repart une seule fois après le Retry-After du Worker', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(temporary('WorkLogs redémarre.', '2'))
+        .mockResolvedValueOnce(aiResponse('Réponse reçue'));
+      vi.stubGlobal('fetch', fetch);
+      const answer = expect(ask()).resolves.toBe('Réponse reçue');
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await answer;
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(readAiUsage().requests).toBe(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  test('un nouvel échec du flux expose le dernier motif du Worker sans autre essai', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetch = vi.fn()
+        .mockResolvedValueOnce(temporary('Service en cours de redémarrage.'))
+        .mockResolvedValueOnce(temporary('Relais WorkLogs toujours indisponible.'));
+      vi.stubGlobal('fetch', fetch);
+      const answer = expect(ask()).rejects.toThrow('Relais WorkLogs toujours indisponible.');
+      await vi.advanceTimersByTimeAsync(1_000);
+      await answer;
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  test('un Retry-After long, un quota épuisé ou un suivi automatique ne sont pas rejoués', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(temporary('Maintenance du service.', '60'))
+      .mockResolvedValueOnce(temporary('Relais momentanément indisponible.'))
+      .mockResolvedValueOnce(Response.json({ error: { message: 'Quota WorkLogs atteint.' } }, { status: 429 }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(ask()).rejects.toThrow('Maintenance du service.');
+    await expect(ask({ background: true })).rejects.toThrow('Relais momentanément indisponible.');
+    await expect(ask()).rejects.toThrow('Quota WorkLogs atteint.');
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  test('Arrêter annule l’attente avant le nouvel essai du Worker', async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      const fetch = vi.fn().mockResolvedValueOnce(temporary('WorkLogs redémarre.'));
+      vi.stubGlobal('fetch', fetch);
+      const answer = expect(ask({ signal: controller.signal })).rejects.toBeInstanceOf(AiCancelled);
+      await vi.advanceTimersByTimeAsync(500);
+      controller.abort();
+      await answer;
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  test('un flux déjà affiché qui échoue n’est pas rejoué', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(
+      'data: {"choices":[{"delta":{"content":"Début reçu"}}]}\n\ndata: {"error":{"message":"Flux interrompu."}}\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } },
+    ));
+    vi.stubGlobal('fetch', fetch);
+    const onDelta = vi.fn();
+    await expect(ask({}, 5_000, onDelta)).rejects.toThrow('Flux interrompu.');
+    expect(onDelta).toHaveBeenCalledWith('Début reçu');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('un délai dépassé sans réponse du Worker a son propre motif et ne déclenche pas d’essai', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetch = vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      }));
+      vi.stubGlobal('fetch', fetch);
+      const answer = expect(ask({}, 500)).rejects.toThrow('Le service IA WorkLogs n’a pas répondu dans le délai.');
+      await vi.advanceTimersByTimeAsync(500);
+      await answer;
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
   });
 
   test('quotas épuisés : le motif du Worker s’affiche et reste retenu jusqu’à son Retry-After', async () => {

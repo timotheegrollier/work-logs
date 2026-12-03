@@ -808,16 +808,50 @@ describe('organiser les tâches', () => {
       tasks: [{ id: 'tk_task_doc', title: 'Tâche finie' }],
     });
     api.db.prepare('INSERT INTO task_entries (task_id,entry_id,created_at) VALUES (?,?,?)').run('tk_task_doc', 'en_task_doc', new Date().toISOString());
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const updateTask = clientApi.updateTask;
+    vi.spyOn(clientApi, 'updateTask').mockImplementation(async (id, body) => {
+      if (body.status === 'done') await pending;
+      return updateTask(id, body);
+    });
     render(<App />);
 
     expect(await within(journal()).findByText('Document de la tâche')).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('Document de la tâche')).toBeInTheDocument();
     await user.click(await screen.findByLabelText('Terminer Tâche finie'));
+    try {
+      expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', 'en_task_doc').archived).toBe(0);
+      expect(within(journal()).queryByText('Document de la tâche')).not.toBeInTheDocument();
+      expect(within(board()).queryByLabelText('Terminer Tâche finie')).not.toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Entrée' })).not.toBeInTheDocument();
+    } finally { release(); }
     await waitFor(() => expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', 'en_task_doc').archived).toBe(1));
     await waitFor(() => expect(within(journal()).queryByText('Document de la tâche')).not.toBeInTheDocument());
 
     await user.click(within(journal()).getByText('Archives', { selector: 'summary' }));
-    expect(await within(journal()).findByText('Document de la tâche')).toBeInTheDocument();
+    await user.click(await within(journal()).findByText('Document de la tâche'));
     expect(await screen.findByRole('button', { name: 'Désarchiver' })).toBeInTheDocument();
+  });
+
+  test('archiver une note de tâche retire sa carte ouverte et la rétablit à la restauration', async () => {
+    const task = await clientApi.createTask({ title: 'Intervention à ranger' });
+    render(<App />);
+    expect(await screen.findByDisplayValue('Intervention à ranger')).toBeInTheDocument();
+    expect(within(board()).getByLabelText('Terminer Intervention à ranger')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Archiver' }));
+    expect(within(board()).queryByLabelText('Terminer Intervention à ranger')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Entrée' })).not.toBeInTheDocument();
+    await waitFor(() => expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', task.entry_id).archived).toBe(1));
+    await screen.findByText('Choisis une entrée dans le journal, ou crée-en une nouvelle.');
+    expect(within(board()).queryByLabelText('Terminer Intervention à ranger')).not.toBeInTheDocument();
+    expect(row(api.db, 'SELECT status FROM tasks WHERE id=?', task.id).status).toBe('todo');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Notes' }));
+    fireEvent.click(await within(journal()).findByText('Archives', { selector: 'summary' }));
+    fireEvent.click(await within(journal()).findByText('Intervention à ranger'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Désarchiver' }));
+    expect(await within(board()).findByLabelText('Terminer Intervention à ranger')).toBeInTheDocument();
   });
 
   test('épingle une tâche', async () => {
@@ -1633,7 +1667,7 @@ describe('vue d’ensemble des projets', () => {
     await waitFor(() => expect(within(overview).getByLabelText('Statut de Finir le contrôle')).toHaveValue('done'), backend);
     expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', 'en_note').archived).toBe(1);
     expect(row(api.db, 'SELECT archived FROM entries WHERE id=?', 'en_proc').archived).toBe(1);
-    expect(overview.querySelector('.overview-status')).toHaveTextContent(/validée|terminée/i);
+    await waitFor(() => expect(overview.querySelector('.overview-status')).toHaveTextContent(/validée|terminée/i), backend);
 
     // La carte reste affichée : le focus reste sur le bouton, devenu « Rouvrir ».
     const reopen = await within(overview).findByRole('button', { name: 'Rouvrir la tâche Finir le contrôle' }, backend);

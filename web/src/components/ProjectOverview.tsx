@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { api, dayLabel, isFollowed, isOverdue, projectProgress, todayISO, type EntrySummary, type Project, type Status, type Task } from '../lib';
+import { api, dayLabel, isFollowed, isOverdue, projectProgress, todayISO, type Entry, type EntrySummary, type Project, type Status, type Task, type TaskMetadata } from '../lib';
 import { flushPendingSaves } from '../autosave';
 import { FollowUpPanel } from './FollowUpPanel';
 import { OverviewAiActions } from './OverviewAiActions';
@@ -17,9 +17,10 @@ const plural = (count: number, one: string, many: string) => `${count} ${count >
  * d'un git dont l'historique est replié — les terminées comptées dans une pastille, un nœud
  * par tâche ouverte (plein pour celle en cours, le HEAD), une barre d'avancement et la dernière note.
  */
-export function ProjectOverview({ projects, tasks, entries, onProject, onTask, onEntry, onClose, onChanged, onEntriesChanged, advice, missingOpen = 0, missingTasks = 0, missingEntries = 0 }: {
+export function ProjectOverview({ projects, tasks, visibleTasks, entries, onProject, onTask, onEntry, onClose, onChanged, onEntriesChanged, onArchiveEntry, onCompleteTask, advice, missingOpen = 0, missingTasks = 0, missingEntries = 0 }: {
   projects: Project[];
   tasks: Task[];
+  visibleTasks: Task[];
   entries: EntrySummary[];
   /** Le nom d'un projet le filtre. */
   onProject: (id: string) => void;
@@ -29,6 +30,8 @@ export function ProjectOverview({ projects, tasks, entries, onProject, onTask, o
   onClose: () => void;
   onChanged: () => void | Promise<void>;
   onEntriesChanged?: (ids: string[]) => void | Promise<void>;
+  onArchiveEntry: (id: string) => Promise<Entry>;
+  onCompleteTask: (task: Task, action: () => Promise<TaskMetadata>) => Promise<TaskMetadata>;
   advice?: ReactNode;
   /** Nombre de tâches absentes de l’état global limité par le serveur. */
   missingOpen?: number;
@@ -40,7 +43,7 @@ export function ProjectOverview({ projects, tasks, entries, onProject, onTask, o
   const [feedback, setFeedback] = useState('');
   const submitting = useRef(false);
   const today = todayISO();
-  const lanes = projectProgress(projects, tasks, entries, today);
+  const lanes = projectProgress(projects, visibleTasks, entries, today);
   const totals = lanes.reduce((sum, lane) => ({ open: sum.open + lane.open.length, done: sum.done + lane.done, late: sum.late + lane.late }), { open: 0, done: 0, late: 0 });
   const followedTasks = tasks.filter(isFollowed);
   const followedEntries = entries.filter(isFollowed);
@@ -95,10 +98,12 @@ export function ProjectOverview({ projects, tasks, entries, onProject, onTask, o
     const message = status === 'done' ? `« ${task.title} » validée.${!task.entry_id && task.documents.length ? ' Les documents liés sont archivés.' : ''}`
       : status === 'doing' ? `« ${task.title} » passée en cours.`
       : task.status === 'done' ? `« ${task.title} » rouverte.` : `« ${task.title} » remise à faire.`;
-    void run('task:' + task.id, () => api.moveTask(task.id, status, Number.MAX_SAFE_INTEGER), message, followHead.current);
+    const move = () => api.moveTask(task.id, status, Number.MAX_SAFE_INTEGER);
+    void run('task:' + task.id, () => status === 'done' ? onCompleteTask(task, move) : move(), message, followHead.current);
   };
   const changeEntryArchive = (entry: EntrySummary) => {
-    void run('entry:' + entry.id, () => api.updateEntry(entry.id, { archived: entry.archived ? 0 : 1 }), `« ${entry.title} » ${entry.archived ? 'désarchivée' : 'archivée'}.`, followHead.current);
+    const archive = () => entry.archived ? api.updateEntry(entry.id, { archived: 0 }) : onArchiveEntry(entry.id);
+    void run('entry:' + entry.id, archive, `« ${entry.title} » ${entry.archived ? 'désarchivée' : 'archivée'}.`, followHead.current);
   };
   const nodeLabel = (task: Task) => {
     const late = isOverdue(task, today);

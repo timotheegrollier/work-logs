@@ -73,6 +73,7 @@ export interface Project {
 
 /** Rubriques GitHub d'un projet relié (`GET /api/projects/:id/github/:section`). */
 export type GithubSection = 'pulls' | 'actions' | 'issues' | 'commits' | 'releases';
+export type GithubMergeMethod = 'merge' | 'squash';
 
 /** Élément d'une rubrique : champs déjà traduits et filtrés côté serveur. */
 export interface GithubItem {
@@ -102,6 +103,9 @@ export interface GithubItem {
 
 export interface GithubPullDetail {
   body: string | null;
+  headSha: string | null;
+  status: 'open' | 'closed' | 'merged' | 'draft' | null;
+  mergeMethods: GithubMergeMethod[] | null;
   checks: { name: string; status: string | null; url: string | null }[];
   reviews: { author: string | null; state: string | null; date: string | null; url: string | null }[];
   files: { path: string; status: string | null; additions: number; deletions: number }[];
@@ -715,11 +719,15 @@ export const remoteApi = {
   sharedPreviewUrl: (hash: string, name: string): string | null =>
     '/api/shared/preview?hash=' + enc(hash) + '&name=' + enc(name),
 
-  /** Rubrique GitHub d'un projet relié, lue par `gh` sur l'ordinateur (lecture seule). */
+  /** Rubrique GitHub d'un projet relié, lue par `gh` sur l'ordinateur. */
   githubList: (projectId: string, section: GithubSection, signal?: AbortSignal) =>
     req<GithubList>(`/api/projects/${enc(projectId)}/github/${section}`, { signal }),
   githubPullDetail: (projectId: string, number: number, signal?: AbortSignal) =>
     req<GithubPullDetail>(`/api/projects/${enc(projectId)}/github/pulls/${number}`, { signal }),
+  githubMergePull: (projectId: string, repo: string, number: number, method: GithubMergeMethod, sha: string) =>
+    send<{ merged: true; sha: string }>('PUT', `/api/projects/${enc(projectId)}/github/pulls/${number}/merge`, { repo, method, sha }),
+  githubPostComment: (projectId: string, repo: string, number: number, body: string) =>
+    send<{ url: string | null }>('POST', `/api/projects/${enc(projectId)}/github/issues/${number}/comments`, { repo, body }),
   githubAccounts: () => req<GithubAccounts>('/api/github/accounts'),
   chooseGithubAccount: (login: string | null) => send<GithubAccounts>('PUT', '/api/github/account', { login }),
   startGithubLogin: () => send<GithubLogin>('POST', '/api/github/login'),

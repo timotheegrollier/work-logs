@@ -287,8 +287,10 @@
     le retirer dans les paramètres.
   </p>
   <p>
-    L’assistant, ouvert par le bouton « Assistant », n’envoie rien tant que vous ne lui écrivez
-    pas. À chaque message, le fournisseur choisi reçoit votre demande, les derniers messages de la
+    L’assistant, ouvert par le bouton « Assistant », envoie des données quand vous lui adressez
+    une demande. « Proposer des tâches » transmet au service choisi des noms de projets, des titres
+    de tâches et de notes, des statuts de tâches et des titres déjà proposés, pour suggérer de
+    nouvelles actions. À chaque message ordinaire, le fournisseur reçoit votre demande, les derniers messages de la
     conversation, votre profil, le nom du projet affiché et ses repères, le titre de la note
     ouverte, les noms de projets et de catégories, ainsi que les champs et extraits des tâches,
     notes et procédures pertinentes. Pour une demande qui nécessite une lecture, l’assistant
@@ -450,6 +452,8 @@
       Google may use prompts and responses to improve its products), then Gemma 4 on Cloudflare,
       each one only when the previous ones are out of quota or unavailable. The Worker converts attached PDFs at send time
       and the model receives an excerpt of the text.
+      The assistant’s “Proposer des tâches” button sends project names, task and note titles,
+      task statuses and previously suggested titles to the chosen service to generate new ideas.
       Assistant conversations and drafts are
       saved in the local profile and can be deleted from the assistant. WorkLogs does not sell
       or rent your data, does not use it for advertising, and does not use Google user data to train AI models.

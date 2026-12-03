@@ -2,7 +2,16 @@ import { execFile as runFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { GITHUB_REPO_MESSAGE, normalizeGithubRepo } from './github-repo.js';
 
-const execute = promisify(runFile);
+const executeFile = promisify(runFile);
+function execute(file, args, options, input) {
+  const execution = executeFile(file, args, options);
+  if (input !== undefined) {
+    // gh peut quitter avant d’avoir lu l’entrée. L’appel signale déjà son erreur.
+    execution.child.stdin?.on('error', () => {});
+    execution.child.stdin?.end(input);
+  }
+  return execution;
+}
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const MAX_FILE_BYTES = 128 * 1024;
 const MAX_EXCERPT = 16_000;
@@ -49,6 +58,33 @@ function commandError(cause) {
   return error(502, 'GITHUB_READ_FAILED', 'GitHub : impossible de lire ce contenu depuis cet ordinateur.');
 }
 
+function writeCommandError(cause, operation) {
+  const status = Number(String(cause.stderr ?? cause.message ?? '').match(/\bHTTP (\d{3})\b/)?.[1]);
+  if (operation === 'merge' && status === 409) {
+    return error(409, 'GITHUB_STALE_PULL', 'GitHub : la pull request a changé. Actualise-la avant de confirmer la fusion.');
+  }
+  if (operation === 'merge' && (status === 405 || status === 422)) {
+    return error(status, 'GITHUB_MERGE_BLOCKED', 'GitHub : fusion refusée. Vérifie l’état de la pull request, la méthode de fusion et les règles de la branche.');
+  }
+  if (operation === 'comment' && status === 410) {
+    return error(410, 'GITHUB_COMMENT_CLOSED', 'GitHub : cette discussion n’accepte plus de commentaires.');
+  }
+  if (operation === 'comment' && status === 422) {
+    return error(422, 'GITHUB_COMMENT_REJECTED', 'GitHub : commentaire refusé. Vérifie son contenu ou réessaie si la limite de requêtes a été atteinte.');
+  }
+  if (status === 403) {
+    return error(403, 'GITHUB_FORBIDDEN', 'GitHub : le compte connecté ne peut pas effectuer cette action, ou sa limite de requêtes est atteinte.');
+  }
+  const common = commandError(cause);
+  if (common.code === 'GITHUB_TIMEOUT') {
+    return error(504, common.code, 'GitHub : délai dépassé. Vérifie sur GitHub si l’action a abouti avant de réessayer.');
+  }
+  if (common.code === 'GITHUB_READ_FAILED') {
+    return error(502, 'GITHUB_WRITE_FAILED', 'GitHub : action non confirmée. Vérifie son résultat sur GitHub avant de réessayer.');
+  }
+  return common;
+}
+
 function fileText(file) {
   if (!file || file.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string') {
     throw error(415, 'GITHUB_UNREADABLE', 'GitHub : ce contenu ne peut pas être lu comme un fichier texte.');
@@ -74,24 +110,29 @@ function directoryText(items, path) {
 }
 
 /** Un appel à l’API GitHub par `gh`, avec l’authentification déjà présente sur cet ordinateur. */
-async function ghJson(execFile, args, requestSignal, auth) {
+async function ghJson(execFile, args, requestSignal, auth, { operation, input } = {}) {
   try {
     requestSignal.throwIfAborted();
     const { stdout } = await execFile('gh', ['api', '--hostname', 'github.com', ...args], {
       encoding: 'utf8', timeout: 10_000, maxBuffer: MAX_OUTPUT_BYTES, signal: requestSignal, windowsHide: true,
       env: { ...process.env, ...auth, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', PAGER: 'cat' },
-    });
+    }, input);
     requestSignal.throwIfAborted();
     if (Buffer.byteLength(stdout) > MAX_OUTPUT_BYTES) throw error(413, 'GITHUB_TOO_LARGE', 'GitHub : cette réponse dépasse la limite de lecture.');
     return JSON.parse(stdout);
   } catch (cause) {
     if (isGithubError(cause)) throw cause;
-    throw commandError(cause);
+    throw operation ? writeCommandError(cause, operation) : commandError(cause);
   }
 }
 
 const ghGet = (execFile, endpoint, requestSignal, auth) => ghJson(execFile, ['--method', 'GET', endpoint,
   '--header', 'Accept: application/vnd.github+json'], requestSignal, auth);
+
+const ghWrite = (execFile, method, endpoint, requestSignal, auth, operation, body) => ghJson(execFile,
+  ['--method', method, endpoint, '--header', 'Accept: application/vnd.github+json',
+    '--header', 'Content-Type: application/json', '--input', '-'],
+  requestSignal, auth, { operation, input: JSON.stringify(body) });
 
 const requestSignalFor = (signal) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000));
 
@@ -156,7 +197,11 @@ const LABELS_SIZE = 12;
 const ASSIGNEES_SIZE = 8;
 const REVIEWS_SIZE = 20;
 const MAX_PULL_BODY = 8_000;
+const MAX_COMMENT_BODY = 65_536;
 const text = (value, max = 300) => (typeof value === 'string' && value ? value.slice(0, max) : null);
+const gitSha = (value) => typeof value === 'string' && /^[a-f\d]{40}$/i.test(value);
+const validIssueNumber = (value) => /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 2_147_483_647;
+const invalidPullNumber = () => error(400, 'GITHUB_INVALID_PULL', 'GitHub : le numéro de la pull request doit être un entier positif.');
 
 function checkUrl(value) {
   if (typeof value !== 'string' || value.length > 1000 || !/^https?:\/\//i.test(value)
@@ -212,8 +257,9 @@ const PULL_LIST_QUERY = `query($owner: String!, $repo: String!) {
 
 const PULL_DETAIL_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
+    mergeCommitAllowed squashMergeAllowed
     pullRequest(number: $number) {
-      body changedFiles
+      body changedFiles headRefOid state isDraft
       files(first: ${LIST_SIZE}) { nodes { path changeType additions deletions } }
       reviews(last: ${REVIEWS_SIZE}) { totalCount nodes { author { login } state submittedAt url } }
       statusCheckRollup {
@@ -333,9 +379,7 @@ export function createGithubPullReader({ execFile = execute, auth = async () => 
   return async (repo, number, { signal } = {}) => {
     const name = normalizeGithubRepo(repo);
     if (!name) throw error(400, 'GITHUB_INVALID_REPO', GITHUB_REPO_MESSAGE);
-    if (!/^[1-9]\d{0,9}$/.test(number) || Number(number) > 2_147_483_647) {
-      throw error(400, 'GITHUB_INVALID_PULL', 'GitHub : le numéro de la pull request doit être un entier positif.');
-    }
+    if (!validIssueNumber(number)) throw invalidPullNumber();
     const requestSignal = requestSignalFor(signal);
     const repository = await ghRepository(execFile, name, PULL_DETAIL_QUERY, requestSignal, await auth(), number);
     const pr = repository.pullRequest;
@@ -355,10 +399,55 @@ export function createGithubPullReader({ execFile = execute, auth = async () => 
       return path ? [{ path, status: statusOf(file.changeType), additions: count(file.additions) ?? 0,
         deletions: count(file.deletions) ?? 0 }] : [];
     });
+    const mergeMethods = typeof repository.mergeCommitAllowed === 'boolean' && typeof repository.squashMergeAllowed === 'boolean'
+      ? [['merge', repository.mergeCommitAllowed], ['squash', repository.squashMergeAllowed]]
+        .filter(([, allowed]) => allowed).map(([method]) => method)
+      : null;
     return {
       body: typeof pr.body === 'string' && pr.body ? clip(pr.body, MAX_PULL_BODY) : null,
+      headSha: gitSha(pr.headRefOid) ? pr.headRefOid : null,
+      status: typeof pr.state === 'string' ? pullStatus(statusOf(pr.state), pr.isDraft) : null,
+      mergeMethods,
       checks, reviews, files, checksCount: count(contexts?.totalCount) ?? checks.length,
       reviewsCount: count(pr.reviews?.totalCount) ?? reviews.length, filesCount: count(pr.changedFiles) ?? files.length,
     };
+  };
+}
+
+/** Actions explicites sur le dépôt relié, avec le même compte que les lectures. */
+export function createGithubWriter({ execFile = execute, auth = async () => ({}) } = {}) {
+  async function write(repo, path, method, operation, body, signal) {
+    const name = normalizeGithubRepo(repo);
+    if (!name) throw error(400, 'GITHUB_INVALID_REPO', GITHUB_REPO_MESSAGE);
+    const requestSignal = requestSignalFor(signal);
+    return ghWrite(execFile, method, `/repos/${name}/${path}`, requestSignal, await auth(), operation, body);
+  }
+
+  return {
+    async merge(repo, number, { method, sha }, { signal } = {}) {
+      if (!validIssueNumber(number)) throw invalidPullNumber();
+      if (method !== 'merge' && method !== 'squash') {
+        throw error(400, 'GITHUB_INVALID_MERGE_METHOD', 'GitHub : choisis une fusion standard ou une fusion squash.');
+      }
+      if (!gitSha(sha)) {
+        throw error(400, 'GITHUB_INVALID_SHA', 'GitHub : actualise la pull request pour connaître le commit à fusionner.');
+      }
+      const result = await write(repo, `pulls/${number}/merge`, 'PUT', 'merge', { merge_method: method, sha: sha.toLowerCase() }, signal);
+      if (result?.merged !== true || !gitSha(result.sha)) {
+        throw error(502, 'GITHUB_WRITE_FAILED', 'GitHub : fusion non confirmée. Vérifie son résultat sur GitHub avant de réessayer.');
+      }
+      return { merged: true, sha: result.sha };
+    },
+    async comment(repo, number, body, { signal } = {}) {
+      if (!validIssueNumber(number)) {
+        throw error(400, 'GITHUB_INVALID_ISSUE', 'GitHub : le numéro du ticket ou de la pull request doit être un entier positif.');
+      }
+      if (typeof body !== 'string' || !body.trim() || body.length > MAX_COMMENT_BODY) {
+        throw error(400, 'GITHUB_INVALID_COMMENT', 'GitHub : saisis un commentaire de 1 à 65 536 caractères.');
+      }
+      // L’API Issues gère les commentaires de discussion des tickets et des PR.
+      const result = await write(repo, `issues/${number}/comments`, 'POST', 'comment', { body }, signal);
+      return { url: webUrl(result?.html_url) };
+    },
   };
 }

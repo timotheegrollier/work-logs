@@ -313,6 +313,8 @@ répondent au besoin exposé dans chaque exemple.
 | Gemini et Gemma au bout de leur quota | « Quotas gratuits atteints. L’IA revient vers HH:MM. », sans nouvel appel jusque-là ; les résultats locaux s’affichent. |
 | GPT-OSS 120B au bout de son quota ou lent | GPT-OSS 20B répond chez Groq ; **Modèles et quotas** montre GPT-OSS 120B écarté, le motif et l’heure de retour. |
 | Assistant : nouvelle conversation, puis « Autres idées » | Quatre demandes s’affichent aussitôt, sans requête ni « Actualisation » ; les premières citent la note ouverte, le projet ou une tâche ouverte ; « Autres idées » en montre d’autres. Le compteur IA ne bouge pas. |
+| Assistant : « Proposer des tâches » dans un projet, puis « Autres propositions de tâches » | Le modèle reçoit des titres et statuts du projet. Les propositions renouvelées écartent les doublons. « Appliquer » crée le brouillon dans le projet choisi. |
+| Assistant : réponse en flux et service temporairement indisponible | La phase de rédaction reste visible et le Markdown apparaît progressivement. Après un échec du service, les résultats locaux restent accessibles et « Réessayer la demande » rejoue le message. |
 | Clé `GROQ_API_KEY` absente | Le fournisseur est sauté ; **Modèles et quotas** affiche « Pas encore activé sur le Worker WorkLogs, faute de clé : … ». |
 | Clé `GEMINI_API_KEY` absente ou refusée | Gemma 4 répond ; **Modèles et quotas** l’indique (« pas encore activé » ou « clé Gemini refusée »). |
 | Assistant avec un PDF | Au clic Envoyer, `/ai/pdf` sur le même Worker reçoit le PDF et le modèle reçoit seulement l’extrait. Si la conversion échoue, la pièce reste jointe et marquée non lue. |

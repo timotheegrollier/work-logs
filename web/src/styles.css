@@ -2241,6 +2241,9 @@ button:disabled {
   font-size: 14.5px;
   text-align: center;
 }
+.editor[hidden] {
+  display: none;
+}
 .editor-bar {
   display: flex;
   align-items: baseline;
@@ -5186,7 +5189,7 @@ div.google-preserved {
   flex-wrap: wrap;
   gap: 5px;
 }
-.github-panel :is(button.ghost, .github-icon-button) {
+.github-panel :is(button.ghost, .github-icon-button, .github-write .task-primary) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5420,6 +5423,28 @@ div.google-preserved {
 }
 .github-row-actions {
   margin-top: 1px;
+}
+.github-write {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.github-card > .github-write,
+.github-details > .github-write {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.github-write label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.github-write textarea {
+  width: 100%;
+  min-height: 4lh;
+  max-height: 12lh;
+  resize: vertical;
+  font-size: 13px;
 }
 .github-details {
   display: grid;
@@ -9158,12 +9183,6 @@ button.lane-name:hover {
   padding: 10px 0;
   color: var(--muted);
 }
-.ai-chat-empty > p:not(.ai-chat-empty-title) {
-  max-width: 67ch;
-  margin: 0;
-  font-size: 14px;
-  text-wrap: pretty;
-}
 .ai-chat-empty-title {
   margin: 2px 0 0;
   color: var(--text);
@@ -9183,6 +9202,27 @@ button.lane-name:hover {
   width: 24px;
   height: 24px;
 }
+.ai-chat-project-ideas {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 12px;
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+  text-align: start;
+  white-space: normal;
+  animation: ai-chat-rise .32s var(--ease) both;
+}
+.ai-chat-project-ideas:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ai-chat-project-ideas strong,
+.ai-chat-project-ideas small { display: block; }
+.ai-chat-project-ideas small { margin-top: 3px; color: var(--muted); }
 .ai-chat-suggestions {
   display: flex;
   flex-wrap: wrap;
@@ -9335,29 +9375,33 @@ button.lane-name:hover {
   color: transparent;
   animation: ai-chat-rise .3s var(--ease) both, ai-shimmer 2.2s linear infinite;
 }
-/* Aperçu du flux : le texte seul, sans la structure JSON, avec un curseur qui bat. */
+/* Le même rendu Markdown préserve la mise en page entre le flux et la réponse. */
 .ai-chat-live {
-  position: relative;
-  color: var(--text);
-  font-size: 14px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  border-inline-start: 2px solid color-mix(in srgb, var(--accent) 55%, var(--line));
+  padding-inline-start: 12px;
 }
-.ai-chat-live p { margin: 0; white-space: pre-wrap; }
-.ai-chat-live-caret {
+.ai-chat-turn.is-latest .ai-chat-live .ai-chat-reply > * { animation: none; }
+.ai-chat-live .ai-chat-reply > :last-child:is(p, h1, h2, h3, h4)::after {
+  content: '';
   display: inline-block;
   width: 2px;
   height: 1.05em;
   margin-left: 2px;
   vertical-align: -0.16em;
-  background: currentColor;
+  background: var(--accent);
   animation: ai-chat-caret 1s steps(1) infinite;
+}
+.ai-chat-working.is-writing {
+  justify-self: start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
 }
 @keyframes ai-chat-caret { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .ai-chat-live-caret { animation: none; }
-}
-@media (prefers-reduced-motion: reduce) {
+  .ai-chat-project-ideas,
+  .ai-chat-live .ai-chat-reply > :last-child:is(p, h1, h2, h3, h4)::after,
   .ai-chat-suggestions li,
   .ai-chat-turn.is-latest :is(.ai-chat-user, .ai-chat-reply > *, .ai-chat-question, .ai-chat-results, .ai-chat-proposal-group, .ai-chat-reply-actions, .ai-chat-answer > .notice),
   .ai-chat-dots i,

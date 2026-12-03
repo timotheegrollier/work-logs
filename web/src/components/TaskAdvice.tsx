@@ -9,8 +9,8 @@ import { AiPending } from './AiMenu';
 type Prepared = Awaited<ReturnType<typeof prepareTaskAdvice>>;
 
 /** Les sources sont préparées localement, relues puis envoyées seulement sur demande. */
-export function TaskAdvice({ tasks, projects, onTask, missingOpen = 0 }: {
-  tasks: Task[]; projects: Project[]; onTask: (task: Task) => void; missingOpen?: number;
+export function TaskAdvice({ tasks, activeTasks = tasks, projects, onTask, missingOpen = 0 }: {
+  tasks: Task[]; activeTasks?: Task[]; projects: Project[]; onTask: (task: Task) => void; missingOpen?: number;
 }) {
   const [scope, setScope] = useState('all');
   const [prepared, setPrepared] = useState<Prepared | null>(null);
@@ -21,7 +21,7 @@ export function TaskAdvice({ tasks, projects, onTask, missingOpen = 0 }: {
   const [error, setError] = useState('');
   const controller = useRef<AbortController | null>(null);
   useFollowUpHold(Boolean(busy || prepared || result));
-  const open = tasks.filter((task) => task.status !== 'done' && (scope === 'all' || (task.project_id ?? '') === scope));
+  const open = activeTasks.filter((task) => task.status !== 'done' && (scope === 'all' || (task.project_id ?? '') === scope));
   const needsSelection = open.length > MAX_ADVICE_TASKS;
   const selectedOpen = needsSelection ? open.filter((task) => selected.includes(task.id)) : open;
   // Une suggestion ne survit pas à des sources ou des repères modifiés. Cocher ou modifier une
