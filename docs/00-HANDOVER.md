@@ -9,8 +9,8 @@
   détaché ; l’enfant garde `NoNewPrivs=0` et prend le verrou d’instance unique. Hors Linux,
   `app.relaunch()` reste utilisé.
 - Tests : `desktop/test/relaunch.test.mjs` (commande, shell détaché, repli hors Linux).
-- Validation : `./scripts/check.sh` vert le 2026-12-03 avec **2 431 tests**, dont un échec attendu
-  (395 API · 1 703 front · 52 desktop · 60 scripts · 45 Worker · 11 relais · 143 navigateur ·
+- Validation : `./scripts/check.sh` vert le 2026-12-03 avec **2 439 tests**, dont un échec attendu
+  (395 API · 1 710 front · 52 desktop · 60 scripts · 45 Worker · 11 relais · 144 navigateur ·
   22 Electron).
 
 ## Assistant : références, liens et revue du journal
