@@ -390,6 +390,116 @@ test('discussion en flux : un refus avant les en-têtes passe à Gemma, aussi en
   assert.equal(gemma.calls.length, 1);
 });
 
+const sseResponse = (body) => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+const streamedChat = (env) => postChat(env, { body: JSON.stringify({ ...CHAT_REQUEST, stream: true }) });
+
+test('discussion en flux : rôle seul, texte blanc et erreur sous HTTP 200 laissent Gemma répondre', async () => {
+  const { env, calls } = geminiEnv();
+  const google = stubGemini(
+    () => sseResponse('data: {"model":"vide","choices":[{"delta":{"role":"assistant","content":" "},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'),
+    () => sseResponse('data: {"error":{"message":"diagnostic privé"}}\n\n'),
+  );
+  const response = await streamedChat(env);
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  assert.match(body, /Bonjour !/);
+  assert.doesNotMatch(body, /"vide"|diagnostic privé|interrompue/);
+  assert.deepEqual(google.map(({ body }) => body.model), ['gemini-flash-lite-latest', 'gemini-flash-latest']);
+  assert.equal(calls.length, 1);
+});
+
+test('discussion en flux : une fois le texte engagé, il reste visible et le moteur garde le temps de finir', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { env, calls } = geminiEnv();
+  const encoder = new TextEncoder();
+  let upstream;
+  let signal;
+  globalThis.fetch = async (_url, init) => {
+    signal = init.signal;
+    return sseResponse(new ReadableStream({
+      start(controller) {
+        upstream = controller;
+        const event = encoder.encode('data: {"choices":[{"delta":{"content":"Début"}}]}\r\n\r\n');
+        const midpoint = event.indexOf(195) + 1; // Le é coupé entre les deux blocs UTF-8.
+        controller.enqueue(event.slice(0, midpoint));
+        controller.enqueue(event.slice(midpoint));
+      },
+    }));
+  };
+  const response = await streamedChat(env);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  assert.match(decoder.decode((await reader.read()).value), /Début/);
+  t.mock.timers.tick(9_000);
+  assert.equal(signal.aborted, false);
+  upstream.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":" et fin"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+  upstream.close();
+  let rest = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    rest += decoder.decode(value);
+  }
+  assert.match(rest, / et fin.*\[DONE\]/s);
+  assert.equal(calls.length, 0);
+});
+
+test('discussion en flux : les démarrages bloqués sont annulés et Gemma garde 18 secondes', { timeout: 3_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const initialTime = Date.now();
+  const gemmaStarted = Promise.withResolvers();
+  const gemmaReply = Promise.withResolvers();
+  const { env, calls } = fakeChatBindings({ answer: () => { gemmaStarted.resolve(); return gemmaReply.promise; } });
+  env.GROQ_API_KEY = 'cle-groq-test';
+  env.GEMINI_API_KEY = 'cle-gemini-test';
+  const starts = Array.from({ length: 4 }, () => Promise.withResolvers());
+  const bodiesCancelled = [];
+  let attempts = 0;
+  globalThis.fetch = async (_url, { signal }) => {
+    const index = attempts++;
+    if (index === 0) {
+      starts[index].resolve(signal);
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    }
+    return sseResponse(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'));
+      },
+      pull() { starts[index].resolve(signal); },
+      cancel() { bodiesCancelled.push(index); },
+    }));
+  };
+  const pending = streamedChat(env);
+  for (const [index, time] of [8_000, 8_000, 2_000, 2_000].entries()) {
+    const signal = await starts[index].promise;
+    t.mock.timers.tick(time);
+    assert.equal(signal.aborted, true);
+  }
+  await gemmaStarted.promise;
+  assert.equal(Date.now() - initialTime, 20_000);
+  assert.deepEqual(bodiesCancelled, [1, 2, 3]);
+  assert.equal(attempts, 4);
+  t.mock.timers.tick(17_999);
+  gemmaReply.resolve(Response.json(CHAT_ANSWER));
+  assert.match(await (await pending).text(), /Bonjour !/);
+  assert.equal(calls.length, 1);
+});
+
+test('discussion en flux : Gemma indisponible ne retient pas la réponse au-delà de 38 secondes', { timeout: 3_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const gemmaStarted = Promise.withResolvers();
+  const { env } = fakeChatBindings({ answer: () => {
+    gemmaStarted.resolve();
+    return new Promise(() => {});
+  } });
+  const pending = streamedChat(env);
+  await gemmaStarted.promise;
+  t.mock.timers.tick(38_000);
+  const response = await pending;
+  assert.equal(response.status, 503);
+  assert.match((await response.json()).error.message, /temporairement indisponible/);
+});
+
 test('discussion en flux : après [DONE], la connexion du fournisseur n’est pas attendue', async () => {
   const gemma = fakeChatBindings();
   const env = { ...gemma.env, GROQ_API_KEY: 'gsk-test', AI_USAGE: fakeUsage() };
@@ -730,11 +840,11 @@ test('GPT-OSS 120B au quota du jour → GPT-OSS 20B, avec sa réflexion ; limite
   assert.equal(small.provider, 'groq');
 });
 
-test('effort « minimal » : GPT-OSS chez Groq le reçoit en « low », Gemini le garde', async () => {
+test('effort « minimal » : GPT-OSS 20B est essayé en premier et reçoit « low », Gemini garde « minimal »', async () => {
   const groq = groqEnv();
-  const toGroq = stubGemini(() => geminiAnswer('openai/gpt-oss-120b'));
+  const toGroq = stubGemini(() => geminiAnswer('openai/gpt-oss-20b'));
   await postChat(groq.env, { body: JSON.stringify({ ...CHAT_REQUEST, reasoning_effort: 'minimal' }) });
-  assert.deepEqual(toGroq.map((c) => [c.url, c.body.reasoning_effort]), [[GROQ_CHAT, 'low']]);
+  assert.deepEqual(toGroq.map((c) => [c.url, c.body.model, c.body.reasoning_effort]), [[GROQ_CHAT, 'openai/gpt-oss-20b', 'low']]);
   const gemini = geminiEnv();
   const toGoogle = stubGemini(() => geminiAnswer());
   await postChat(gemini.env, { body: JSON.stringify({ ...CHAT_REQUEST, reasoning_effort: 'minimal' }) });
@@ -749,7 +859,7 @@ test('Qwen répond après les deux GPT-OSS ou directement aux images, en JSON et
     ...CHAT_REQUEST, reasoning_effort: 'minimal', response_format: { type: 'json_object' },
   }) })).json();
   assert.equal(body.model, QWEN);
-  assert.deepEqual(calls.map((c) => c.body.model), ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', QWEN]);
+  assert.deepEqual(calls.map((c) => c.body.model), ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', QWEN]);
   assert.deepEqual(calls[2].body, {
     model: QWEN, messages: CHAT_REQUEST.messages, max_tokens: 1024, reasoning_effort: 'none', response_format: { type: 'json_object' },
   });

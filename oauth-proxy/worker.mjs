@@ -53,10 +53,10 @@ const MAX_CHAT_IMAGES = 5;
 const MAX_IMAGE_BYTES = 5 * MIB;
 const MAX_CHAT_IMAGE_BYTES = 10 * MIB;
 const MIN_ENGINE_ATTEMPT_MS = 2_000;
-// Une réponse en flux peut être longue : le budget couvre l’affichage, pas seulement les en-têtes.
-// Il reste sous les 45 s de l’app, pour que Gemma ait le temps de répondre avant son abandon.
+// Les moteurs à clé partagent CHAIN_BUDGET_MS pour démarrer. Le moteur retenu
+// ou Gemma peut utiliser le reste du délai avant les 45 s de l’app.
 const STREAM_BUDGET_MS = 38_000;
-const STREAM_ATTEMPT_MS = 30_000;
+const MAX_SSE_PREFACE_BYTES = MIB;
 const IMAGE_DATA_PREFIX = /^data:image\/(?:jpeg|png|webp);base64,/;
 const CHAT_ROLES = new Set(['system', 'user', 'assistant']);
 const CHAT_FINISH_REASONS = new Set(['stop', 'length', 'content_filter']);
@@ -238,6 +238,7 @@ function chatAnswer(result, model) {
 }
 
 const tokensOf = (answer) => ({ input_tokens: answer.usage?.prompt_tokens ?? 0, output_tokens: answer.usage?.completion_tokens ?? 0 });
+const hasAnswer = (answer) => Boolean(answer && (answer.choices[0].message.content?.trim() || answer.choices[0].finish_reason === 'content_filter'));
 
 function sseHeaders(origin) {
   return {
@@ -263,108 +264,130 @@ function answerStream(answer, origin) {
   }) + sseEvent('[DONE]'), { headers: sseHeaders(origin) });
 }
 
-/**
- * Recopie le flux du fournisseur tel quel et retient le texte, le modèle et
- * l’usage pour le compteur. Une coupure après les en-têtes devient une erreur
- * SSE : le statut 200 est déjà parti.
- */
-function streamedReply(upstream, { origin, model, provider, limits, store, inputTokens }) {
+/** Lit les événements d’un seul fournisseur, d’abord pour décider s’il peut répondre. */
+function providerStream(upstream) {
+  const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffer = '';
-  let content = '';
-  let resolved = model;
+  let contentLength = 0;
+  let hasText = false;
+  let resolved;
   let usage;
   let finished = false;
-  // `[DONE]` seul : la connexion du fournisseur peut rester ouverte après.
-  let ended = false;
+  let filtered = false;
+  let upstreamDone = false;
+  let eof = false;
+  let failed = false;
+  let released = false;
+
+  function cancel() {
+    if (released) return;
+    released = true;
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+
   const consume = (event) => {
     const data = event.split(/\r?\n/)
       .filter((line) => line.startsWith('data:'))
       .map((line) => line.slice(5).replace(/^ /, ''))
       .join('\n').trim();
-    if (!data) return;
+    if (!data) return false;
     if (data === '[DONE]') {
       finished = true;
-      ended = true;
-      return;
+      upstreamDone = true;
+      return true;
     }
     let chunk;
     try {
       chunk = JSON.parse(data);
     } catch {
-      return;
+      return false;
+    }
+    const choice = chunk?.choices?.[0];
+    if (chunk?.error || choice?.finish_reason === 'error') {
+      failed = true;
+      return false;
     }
     if (typeof chunk?.model === 'string') resolved = chunk.model;
     if (chunk?.usage) usage = chunk.usage;
-    const choice = chunk?.choices?.[0];
     const piece = choice?.delta?.content ?? choice?.message?.content;
-    if (typeof piece === 'string') content += piece;
+    if (typeof piece === 'string') {
+      contentLength += piece.length;
+      hasText ||= /\S/.test(piece);
+    }
     if (typeof choice?.finish_reason === 'string') finished = true;
+    if (choice?.finish_reason === 'content_filter') filtered = true;
+    return true;
   };
-  const stream = new ReadableStream({
-    async start(controller) {
-      const reader = upstream.body.getReader();
-      let failed = false;
-      try {
-        while (!ended) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          controller.enqueue(value);
-          buffer += decoder.decode(value, { stream: true });
-          for (;;) {
-            const lf = buffer.indexOf('\n\n');
-            const crlf = buffer.indexOf('\r\n\r\n');
-            const boundary = lf < 0 ? crlf : crlf < 0 ? lf : Math.min(lf, crlf);
-            if (boundary < 0) break;
-            const event = buffer.slice(0, boundary);
-            buffer = buffer.slice(boundary + (boundary === crlf ? 4 : 2));
-            consume(event);
-            if (ended) break;
-          }
-        }
-        if (ended) {
-          // Ne pas garder ouverte une réponse que le fournisseur a lui-même terminée.
-          await reader.cancel().catch(() => {});
-        } else {
-          buffer += decoder.decode();
-          if (buffer.trim()) consume(buffer);
-        }
-        if (!finished) {
-          // Fin de connexion sans `finish_reason` ni `[DONE]` : le flux est tronqué.
-          // Un simple `[DONE]` ferait passer la coupure pour une réponse complète.
-          failed = true;
-          controller.enqueue(encoder.encode(
-            sseEvent({ error: { message: 'La réponse IA s’est interrompue. Réessaie.' } }) + sseEvent('[DONE]'),
-          ));
-        }
-        controller.close();
-      } catch {
-        failed = true;
+
+  async function readEvents() {
+    const { value, done } = await reader.read();
+    eof = done;
+    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+    if (buffer.length > MAX_SSE_PREFACE_BYTES) throw new RangeError('Événement SSE trop volumineux.');
+    let output = '';
+    while (!upstreamDone && !failed) {
+      const boundary = /\r?\n\r?\n/.exec(buffer);
+      if (!boundary) break;
+      const event = buffer.slice(0, boundary.index);
+      buffer = buffer.slice(boundary.index + boundary[0].length);
+      if (consume(event)) output += event + '\n\n';
+    }
+    if (done && !upstreamDone && !failed && buffer.trim() && consume(buffer)) output += buffer + '\n\n';
+    return { output, bytes: value?.byteLength ?? 0 };
+  }
+
+  async function prime() {
+    let preface = '';
+    let bytes = 0;
+    while (!eof && !finished && !failed) {
+      const next = await readEvents();
+      bytes += next.bytes;
+      if (bytes > MAX_SSE_PREFACE_BYTES) return null;
+      preface += next.output;
+      if (hasText || filtered) return failed ? null : preface;
+    }
+    return null;
+  }
+
+  function reply(preface, { origin, model, provider, limits, store, inputTokens }) {
+    const stream = new ReadableStream({
+      async start(controller) {
         try {
-          controller.enqueue(encoder.encode(sseEvent({ error: { message: 'La réponse IA s’est interrompue. Réessaie.' } }) + sseEvent('[DONE]')));
+          controller.enqueue(encoder.encode(preface));
+          while (!upstreamDone && !eof && !failed) {
+            const { output } = await readEvents();
+            if (output) controller.enqueue(encoder.encode(output));
+          }
+        } catch {
+          failed = !finished;
+        }
+        try {
+          if (failed || !finished) {
+            controller.enqueue(encoder.encode(sseEvent({ error: { message: 'La réponse IA s’est interrompue. Réessaie.' } })));
+          }
+          if (!upstreamDone) controller.enqueue(encoder.encode(sseEvent('[DONE]')));
           controller.close();
         } catch {
-          // Le client est déjà parti.
+          // Le client a arrêté le flux.
         }
-      } finally {
-        try { reader.releaseLock(); } catch { /* flux déjà détaché */ }
+        cancel();
         const input = Number.isSafeInteger(usage?.prompt_tokens) ? usage.prompt_tokens : inputTokens;
-        const output = Number.isSafeInteger(usage?.completion_tokens) ? usage.completion_tokens : Math.ceil(content.length / 4);
+        const output = Number.isSafeInteger(usage?.completion_tokens) ? usage.completion_tokens : Math.ceil(contentLength / 4);
         try {
-          await (failed && !content
-            ? store.record({ type: 'error', model, provider, reason: 'flux interrompu' })
-            : store.record({ type: 'success', model, provider, resolved, limits, input_tokens: input, output_tokens: output }));
+          await store.record({ type: 'success', model, provider, resolved: resolved ?? model, limits, input_tokens: input, output_tokens: output });
         } catch {
           // Le compteur ne doit pas couper un flux déjà terminé.
         }
-      }
-    },
-    cancel() {
-      return upstream.body.cancel().catch(() => {});
-    },
-  });
-  return new Response(stream, { headers: sseHeaders(origin) });
+      },
+      cancel,
+    });
+    return new Response(stream, { headers: sseHeaders(origin) });
+  }
+
+  return { prime, reply, cancel };
 }
 
 async function aiStatus(request, env, origin) {
@@ -377,24 +400,64 @@ async function aiStatus(request, env, origin) {
   return reply(statusView(env, state, now), 200, origin);
 }
 
+async function withinTime(ms, operation, onTimeout) {
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(onTimeout()), ms); });
+  try {
+    return await Promise.race([operation(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Un HTTP 200 ne valide pas l’essai. Le flux doit livrer sa première donnée exploitable. */
+async function prepareEngineStream(engine, completion, key, startupMs, totalMs) {
+  const abort = new AbortController();
+  const name = PROVIDERS[engine.provider].name;
+  let stream;
+  const first = await withinTime(startupMs, async () => {
+    const attempt = await askEngineStream(engine, completion, key, Date.now(), totalMs, abort.signal);
+    if (!attempt.response) return attempt;
+    if (abort.signal.aborted) {
+      void attempt.response.body.cancel().catch(() => {});
+      return {};
+    }
+    stream = providerStream(attempt.response);
+    try {
+      const preface = await stream.prime();
+      if (preface && !abort.signal.aborted) return { stream, preface, limits: attempt.limits };
+      return { skip: `flux vide ou illisible chez ${name}` };
+    } catch {
+      return { block: { backoff: 60_000, reason: `flux interrompu chez ${name}` } };
+    }
+  }, () => {
+    abort.abort();
+    return { block: { backoff: 5 * 60_000, reason: `${name} tarde à répondre (plus de ${Math.round(startupMs / 1000)} s)` } };
+  });
+  if (!first.stream) stream?.cancel();
+  return first;
+}
+
 /** Chaîne de secours en flux : chaque moteur à clé, puis Gemma en un événement final. */
 async function streamCompletion({ env, origin, completion, engines, store, state }) {
   const blockedUntil = (id) => state?.models?.[id]?.blocked_until ?? 0;
   const inputTokens = Math.ceil(JSON.stringify(completion.messages).length / 4);
-  const deadline = Date.now() + STREAM_BUDGET_MS;
+  const started = Date.now();
+  const startupDeadline = started + CHAIN_BUDGET_MS;
+  const deadline = started + STREAM_BUDGET_MS;
   for (const [index, engine] of engines.entries()) {
     const { id: model, provider } = engine;
-    const left = deadline - Date.now();
+    const now = Date.now();
+    const left = startupDeadline - now;
     if (left < MIN_ENGINE_ATTEMPT_MS) break;
     const canReserveFallback = index < engines.length - 1 && left >= 2 * MIN_ENGINE_ATTEMPT_MS;
-    const affordable = Math.max(STREAM_ATTEMPT_MS, 1_000 + completion.max_completion_tokens * 2);
-    const timeout = Math.min(canReserveFallback ? left - MIN_ENGINE_ATTEMPT_MS : left, affordable);
-    const attempt = await askEngineStream(engine, completion, env[PROVIDERS[provider].secret], Date.now(), timeout);
-    if (attempt.response) {
-      return streamedReply(attempt.response, { origin, model, provider, limits: attempt.limits, store, inputTokens });
+    const startupMs = Math.min(ENGINE_ATTEMPT_MS, canReserveFallback ? left - MIN_ENGINE_ATTEMPT_MS : left);
+    const attempt = await prepareEngineStream(engine, completion, env[PROVIDERS[provider].secret], startupMs, deadline - now);
+    if (attempt.stream) {
+      return attempt.stream.reply(attempt.preface, { origin, model, provider, limits: attempt.limits, store, inputTokens });
     }
     const answer = attempt.result && chatAnswer(attempt.result, typeof attempt.result.model === 'string' ? attempt.result.model : model);
-    if (answer) {
+    if (hasAnswer(answer)) {
       await store.record({ type: 'success', model, provider, resolved: answer.model, limits: attempt.limits, ...tokensOf(answer) });
       return answerStream(answer, origin);
     }
@@ -413,8 +476,14 @@ async function streamCompletion({ env, origin, completion, engines, store, state
   }
   try {
     const { reasoning_effort: _effort, ...gemma } = completion;
-    const upstream = await env.AI.run(GEMMA_MODEL, gemma, { returnRawResponse: true });
-    const result = await upstream.json().catch(() => null);
+    const availableMs = deadline - Date.now();
+    if (availableMs <= 0) return chatUpstreamError(503, undefined, '', origin);
+    const gemmaReply = await withinTime(availableMs, async () => {
+      const upstream = await env.AI.run(GEMMA_MODEL, gemma, { returnRawResponse: true });
+      return { upstream, result: await upstream.json().catch(() => null) };
+    }, () => null);
+    if (!gemmaReply) return chatUpstreamError(503, undefined, '', origin);
+    const { upstream, result } = gemmaReply;
     if (!upstream.ok) {
       const code = Number(result?.internalCode ?? result?.errors?.[0]?.code);
       if (code === 3036) {
@@ -423,7 +492,7 @@ async function streamCompletion({ env, origin, completion, engines, store, state
       return chatUpstreamError(upstream.status, code, upstream.headers.get('Retry-After'), origin);
     }
     const answer = chatAnswer(result, GEMMA_MODEL);
-    if (!answer) return chatUpstreamError(503, undefined, '', origin);
+    if (!hasAnswer(answer)) return chatUpstreamError(503, undefined, '', origin);
     await store.record({ type: 'success', model: GEMMA_MODEL, provider: 'cloudflare', ...tokensOf(answer) });
     return answerStream(answer, origin);
   } catch {
@@ -470,7 +539,8 @@ async function chatCompletion(request, env, origin) {
   const state = await store.state();
   const blockedUntil = (id) => state?.models?.[id]?.blocked_until ?? 0;
   const { imageCount, stream, ...completion } = params;
-  const engines = engineChain(env, state, imageCount).filter(({ id }) => blockedUntil(id) <= Date.now());
+  const preferFastText = completion.max_completion_tokens <= 1536 && ['minimal', 'low'].includes(completion.reasoning_effort);
+  const engines = engineChain(env, state, imageCount, preferFastText).filter(({ id }) => blockedUntil(id) <= Date.now());
   if (stream) return streamCompletion({ env, origin, completion, engines, store, state });
   // Groq puis Gemini, dans un budget borné : Gemma garde de quoi répondre avant l'app.
   const deadline = Date.now() + CHAIN_BUDGET_MS;
