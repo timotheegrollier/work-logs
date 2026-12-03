@@ -1299,3 +1299,55 @@ test('un résumé de la note ouverte reçoit son texte au premier appel et propo
     await cleanProject(page, request, project.id);
   }
 });
+
+test('assistant : lie une note existante et signale une validation partielle sans écrire', async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const project = await post(request, '/api/projects', { name: 'Recette liaison' });
+  try {
+    const old = 'La recette comprend le redémarrage et la vérification des alarmes.';
+    const recent = 'Cindy a confirmé que le redémarrage fonctionne.';
+    const note = await post(request, '/api/entries', { title: 'Compte rendu Cindy', entry_date: '2026-10-02', project_id: project.id, content_md: recent });
+    const procedure = await post(request, '/api/entries', { title: 'Procédure alarmes', entry_date: '2026-10-01', kind: 'procedure', project_id: project.id, content_md: old });
+    const task = await post(request, '/api/tasks', { title: 'Vérifier avec Philippe', project_id: project.id });
+    await configure(page, project.id, note.id);
+    const ref = (prompt: string, title: string) => Number(new RegExp(`^(\\d+)\\. .*?${title}`, 'm').exec(prompt)?.[1]);
+    await stubAssistant(page,
+      (prompt) => ({
+        reply: 'Je propose de lier le compte rendu à la tâche.',
+        actions: [{ kind: 'link_task_document', task: ref(prompt, 'Vérifier avec Philippe'), document: ref(prompt, 'Compte rendu Cindy') }],
+      }),
+      (prompt) => ({ read_entries: [ref(prompt, 'Compte rendu Cindy'), ref(prompt, 'Procédure alarmes')] }),
+      (prompt) => ({
+        review: [{ kind: 'partial', older: `D${ref(prompt, 'Procédure alarmes')}`, newer: `D${ref(prompt, 'Compte rendu Cindy')}`,
+          older_quote: old, newer_quote: recent, evidence: 'Redémarrage confirmé, alarmes encore à vérifier.',
+          recommendation: 'Garder ouverte la vérification des alarmes.' }],
+        actions: [{ kind: 'update_entry', n: ref(prompt, 'Procédure alarmes'), archived: true }],
+      }),
+    );
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
+    const chat = assistant(page);
+    const field = messageField(page);
+    await field.fill('Lie le compte rendu Cindy à la tâche Vérifier avec Philippe.');
+    await field.press('Enter');
+    const apply = chat.getByRole('button', { name: /Lier les éléments : Lier « Compte rendu Cindy » à la tâche « Vérifier avec Philippe »/ });
+    await expect(apply).toBeVisible();
+    expect((await tasksOf(request, project.id)).find(({ id }) => id === task.id)?.documents.some(({ id }) => id === note.id)).toBe(false);
+    await apply.click();
+    await expect(chat.getByText('✓ Lien enregistré', { exact: true })).toBeVisible();
+    await expect.poll(async () => (await tasksOf(request, project.id)).find(({ id }) => id === task.id)?.documents.filter(({ id }) => id === note.id).length).toBe(1);
+
+    await field.fill('Compare le compte rendu Cindy et la procédure alarmes : la note valide-t-elle une partie de la procédure ?');
+    await field.press('Enter');
+    const review = chat.getByRole('region', { name: 'Rapprochements à vérifier' });
+    await expect(review.getByText('Validation partielle')).toBeVisible();
+    await expect(review.getByText(old)).toBeVisible();
+    await expect(review.getByText(recent)).toBeVisible();
+    await expect(review.getByRole('button', { name: 'Ouvrir : procédure Procédure alarmes' })).toBeVisible();
+    await expect(chat.getByRole('button', { name: /^Appliquer/ })).toHaveCount(0);
+    expect((await (await request.get(`/api/entries/${procedure.id}`)).json()).archived).toBe(0);
+    await expectNoOverflow(page);
+  } finally {
+    await cleanProject(page, request, project.id);
+  }
+});

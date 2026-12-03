@@ -10003,3 +10003,38 @@ button.lane-name:hover {
     display: none;
   }
 }
+
+/* Sources et preuves du nettoyage assisté, sans ouvrir de nouvel écran. */
+.ai-chat-comparisons { container-type: inline-size; }
+.ai-chat-comparisons .ai-action-row { display: grid; gap: 8px; }
+.ai-chat-comparisons .ai-action-row p { margin: 0; overflow-wrap: anywhere; }
+.ai-chat-comparison-kind { color: var(--accent); }
+.ai-chat-review-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 8px;
+}
+.ai-chat-review-source {
+  min-width: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  padding: 6px;
+  background: var(--surface-2);
+}
+.ai-chat-review-source button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  justify-items: start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ai-chat-review-source small { color: var(--muted); text-transform: capitalize; }
+.ai-chat-review-source blockquote {
+  margin: 6px 6px 2px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--line-soft);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

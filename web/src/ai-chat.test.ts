@@ -861,9 +861,23 @@ describe('appels au modèle', () => {
     expect(reply).toContain('« Commander les joints »');
     expect(reply).toContain('« Facture pompe »');
     expect(reply).not.toMatch(/tâche\s*(n°\s*|numéro\s*|#)?(1|2|3)(?!\d)|tache\s*\d|task\s*\d|document\s*\d/iu);
-    expect(reply).toContain('La tâche 99 n’existe pas.'); // numéro hors liste : on ne remplace rien
+    expect(reply).toContain('référence non identifiée');
+    expect(reply).not.toContain('tâche 99');
     expect(reply).not.toMatch(/«\s*«/u);
     expect(reply).not.toMatch(/»\s*»/u);
+  });
+
+  test('un groupe « Tâches 1 et 2 » ouvre les deux vraies tâches et la procédure citée', async () => {
+    mockState({ tasks: [task('t1', { title: 'Faire le point avec Cindy' }), task('t2', { title: 'Confirmer la recette avec Philippe' })],
+      entries: [entry('d1', { title: 'Procédure de recette', kind: 'procedure' })] });
+    stubAi(json({ reply: 'Finaliser les points en cours avec Cindy et Philippe (Tâches 1 et 2). Consulter D1.' }));
+    const answer = await ask({ text: 'Préparer la recette' });
+    expect(answer.reply).not.toContain('Tâches 1 et 2');
+    expect(answer.reply).toContain('« Faire le point avec Cindy »');
+    expect(answer.reply).toContain('« Confirmer la recette avec Philippe »');
+    expect(answer.tasks.map(({ id }) => id).sort()).toEqual(['t1', 't2']);
+    expect(answer.documents.map(({ id }) => id)).toEqual(['d1']);
+    expect(answer.proposals).toEqual([]);
   });
 
   test('un seul appel pour un message, avec l’effort moyen de Gemini et 4 096 jetons', async () => {
@@ -1859,6 +1873,64 @@ describe('application des propositions, sur la vraie API', () => {
   const newNote: ChatProposal = { kind: 'create_note', title: 'Bilan de la pompe', content_md: 'Tout va bien.', project_id: null, label: '' };
   const later = () => new Date(Date.now() + 60_000).toISOString();
   const earlier = () => new Date(Date.now() - 60_000).toISOString();
+
+  test('associe des éléments existants seulement après confirmation, sans doublon au réessai', async () => {
+    seedData(server.db, {
+      entries: [{ id: 'e1', title: 'Compte rendu Cindy et Philippe' }],
+      tasks: [{ id: 't1', title: 'Valider avec Cindy' }],
+    });
+    stubAi(json({ reply: 'Je propose de relier la note à la tâche.', actions: [{ kind: 'link_task_document', task: 1, document: 1 }, { kind: 'create_task', title: 'Tâche inventée' }] }));
+    const answer = await ask({ text: 'Lie le compte rendu Cindy à la tâche Valider avec Cindy.', openEntryId: 'e1' });
+    expect(answer.proposals).toEqual([expect.objectContaining({ kind: 'link_task_document', taskId: 't1', entryId: 'e1' })]);
+    const links = 'SELECT COUNT(*) n FROM task_entries WHERE task_id=? AND entry_id=?';
+    expect(count(links, 't1', 'e1')).toBe(0);
+    await expect(applyChatProposal(answer.proposals[0])).resolves.toEqual({ taskId: 't1', entryId: 'e1' });
+    await applyChatProposal(answer.proposals[0], { since: earlier() });
+    expect(count(links, 't1', 'e1')).toBe(1);
+    expect(count('SELECT COUNT(*) n FROM tasks')).toBe(1);
+    expect(count('SELECT COUNT(*) n FROM entries')).toBe(1);
+  });
+
+  test('un audit lit les deux sources, écarte une citation inventée et ne propose aucune écriture', async () => {
+    const old = 'La recette comprend le redémarrage et la vérification des alarmes.';
+    const recent = 'Cindy a confirmé que le redémarrage fonctionne.';
+    seedData(server.db, { entries: [
+      { id: 'e1', title: 'Procédure recette initiale', kind: 'procedure', content_md: old },
+      { id: 'e2', title: 'Note recette récente', content_md: recent },
+      { id: 'e3', title: 'Note recette secondaire', content_md: 'Philippe doit réserver la salle.' },
+    ] });
+    server.db.prepare('UPDATE entries SET entry_date=? WHERE id=?').run('2026-10-01', 'e1');
+    server.db.prepare('UPDATE entries SET entry_date=? WHERE id=?').run('2026-10-02', 'e2');
+    const finding = { kind: 'partial', older: 'D1', newer: 'D2', older_quote: old, newer_quote: recent,
+      evidence: 'Redémarrage confirmé ; les alarmes restent à vérifier.', recommendation: 'Conserver le contrôle des alarmes.' };
+    const fetchApi = globalThis.fetch;
+    const calls: AiCall[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes('chat/completions')) return fetchApi(input, init);
+      const call: AiCall = JSON.parse(init!.body as string);
+      calls.push(call);
+      const prompt = user(call);
+      const n = (title: string) => new RegExp(`^(\\d+)\\. .* \\| ${title} \\|`, 'm').exec(prompt)?.[1];
+      if (calls.length === 1) return aiResponse(json({ read_entries: [Number(n('Procédure recette initiale')), Number(n('Note recette récente')), Number(n('Note recette secondaire'))] }));
+      const valid = { ...finding, older: `D${n('Procédure recette initiale')}`, newer: `D${n('Note recette récente')}` };
+      return aiResponse(json({
+        reply: 'Toutes les étapes sont terminées.',
+        review: [valid, { ...valid, newer: `D${n('Note recette secondaire')}`, newer_quote: 'Les alarmes sont toutes validées.' }],
+        actions: [{ kind: 'update_entry', n: 1, archived: true }],
+      }));
+    }));
+    const result = await ask({ text: 'Compare la note et la procédure de recette. Y a-t-il un doublon ou une validation partielle ?' });
+    const first = user(calls[0]).split('Documents (numéro interne')[1]!.split('Demande :')[0]!;
+    expect(first).toContain('Procédure recette initiale');
+    expect(first).toContain('Note recette récente');
+    expect(user(calls[1])).toContain(old);
+    expect(user(calls[1])).toContain(recent);
+    expect(result.proposals).toEqual([]);
+    expect(result.reply).not.toContain('Toutes les étapes sont terminées');
+    expect(result.review).toEqual([expect.objectContaining({ kind: 'partial', olderQuote: old, newerQuote: recent })]);
+    expect(result.notice).toContain('Comparaisons non étayées écartées');
+    expect(row('SELECT archived FROM entries WHERE id=?', 'e1')).toEqual({ archived: 0 });
+  });
 
   test('crée, modifie et archive ce que le libellé annonçait, à partir d’une vraie lecture', async () => {
     seedData(server.db, {

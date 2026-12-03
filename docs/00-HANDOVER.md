@@ -1,5 +1,11 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Assistant : références, liens et revue du journal
+
+- Les références groupées (« Tâches 1 et 2 ») sont résolues en titres exacts, avec accès aux fiches existantes. L’action de liaison utilise l’association tâche–document existante, après confirmation, sans recréation.
+- Une demande de revue compare les contenus lus : doublon, remplacement, validation partielle ou élément possiblement obsolète. Chaque carte ouvre ses deux sources et affiche les extraits vérifiés, le constat proposé et la suite à vérifier. Les constats non étayés sont écartés. La revue n’écrit rien dans le journal.
+- La comparaison porte sur les éléments retrouvés et lus, pas sur une revue exhaustive de tout le journal. Les documents Google ne sont pas lus par ce parcours.
+
 ## Vue d’ensemble : valider une tâche retire son suivi IA — 2026-12-03, v0.100.2
 
 - Le bouton **✓ Valider** d’une carte de suivi termine la tâche, archive ses documents liés et

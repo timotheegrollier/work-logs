@@ -893,7 +893,7 @@ export default function App() {
       setSideView('tasks');
     }
     if (proposals.some(({ kind }) => kind === 'create_shared_procedure')) bumpShared();
-    await refreshEditedEntries(proposals.flatMap((proposal) => proposal.kind === 'update_entry' ? [proposal.entryId] : []));
+    await refreshEditedEntries(proposals.flatMap((proposal) => proposal.kind === 'update_entry' || proposal.kind === 'link_task_document' ? [proposal.entryId] : []));
   };
   // Le titre relu, pas celui du chargement : l'entrée a pu être renommée depuis.
   const openNote = showEditor && !overview && !sharedPath && !merging && !mergingTasks && !entryArchiving ? entry : undefined;

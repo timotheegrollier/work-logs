@@ -6,6 +6,7 @@ import { applyChatProposal, askAssistant, chatStarters, isProjectTaskIdeasReques
 import { chatAttachmentBytes, createChatLink, MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_BYTES, readChatAttachment, type ChatAttachment } from '../ai-chat-attachments';
 import { AiCancelled, aiDailyDefault, isLocalOnlyAi, readAiSettings, truncate } from '../ai-suggest';
 import { COLUMNS, type Task } from '../lib';
+import { CHAT_REVIEW_LABELS, type ChatReviewFinding, type ChatReviewSource } from '../ai-chat-review';
 import { renderChatReply } from '../markdown';
 import { readChatConversations, writeChatConversations, type ChatProposalItem, type ChatSession, type ChatTurn } from '../store/chat-conversations';
 import { ColumnResizer } from './ColumnResizer';
@@ -315,8 +316,10 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
     // « Régénérer » remplace le dernier échange : sa première réponse ne sert pas d’historique.
     const history = session.turns.filter((turn) => turn.id !== retry?.id).flatMap((turn): ChatHistoryItem[] => {
       if (!turn.answer?.usedAi || (turn.answer.usedSharedContent && !session.allowSharedContent)) return [];
-      const { proposals, tasks, documents, sharedDocuments, reply, usedSharedContent, question, consultedLinks } = turn.answer;
+      const { proposals, tasks, documents, sharedDocuments, reply, usedSharedContent, question, consultedLinks, review } = turn.answer;
       const actions = proposals.map(({ status, proposal }) => `[${PROPOSAL_WORDS[status]}] ${proposal.label}`);
+      const comparison = (review ?? []).map(({ kind, older, newer, evidence }) =>
+        `[constat à vérifier] ${CHAT_REVIEW_LABELS[kind]} : « ${older.item.title} » / « ${newer.item.title} ». ${evidence}`);
       const shown = [...tasks, ...documents, ...(sharedDocuments ?? [])].map(({ title }) => `[affiché] « ${title} »`);
       const createdTasks = proposals.flatMap(({ result, proposal }) =>
         proposal.kind === 'create_task' && result?.taskId ? [{ id: result.taskId, title: proposal.title }] : []);
@@ -324,7 +327,7 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
         ? proposals.flatMap(({ proposal }) => proposal.kind === 'create_task' ? [{ title: proposal.title, project_id: proposal.project_id }] : [])
         : [];
       return [{ role: 'user', text: turn.question, ...(turn.attachments?.length && { attachments: turn.attachments }) }, {
-        role: 'assistant', text: [...actions, ...shown, reply].join('\n'), ...(usedSharedContent && { sharedContent: true }),
+        role: 'assistant', text: [...actions, ...comparison, ...shown, reply].join('\n'), ...(usedSharedContent && { sharedContent: true }),
         ...(createdTasks.length > 0 && { createdTasks }),
         ...(proposedProjectTasks.length > 0 && { proposedProjectTasks }),
         ...(question && { question }),
@@ -812,6 +815,7 @@ function ChatPane({
                         } : undefined}
                         onFreeReply={() => fieldRef.current?.focus()}
                       />}
+                      {answer.review && answer.review.length > 0 && <ChatReview findings={answer.review} navigation={navigation} />}
                       <ChatResults answer={answer} navigation={navigation} />
                       {answer.proposals.length > 0 && <div className="ai-chat-proposal-group">
                         <h4>Actions proposées</h4>
@@ -984,11 +988,44 @@ function ChatQuestionCard({ question, onReply, onFreeReply }: { question: ChatQu
   </fieldset>;
 }
 
+function ChatReviewSourceCard({ source, quote, navigation }: {
+  source: ChatReviewSource; quote: string; navigation: ChatNavigation;
+}) {
+  const title = source.item.title;
+  const kind = source.kind === 'task' ? 'tâche' : source.item.kind === 'procedure' ? 'procédure' : 'note';
+  const date = source.kind === 'task' ? source.item.created_at?.slice(0, 10) : source.item.entry_date;
+  return <div className="ai-chat-review-source">
+    <button className="ghost" type="button" aria-label={`Ouvrir : ${kind} ${title}`}
+      onClick={() => source.kind === 'task' ? navigation.onTask(source.item) : navigation.onDocument(source.item.id)}>
+      <small>{kind}{date && ` · ${date}`}</small><span>{title}</span>
+    </button>
+    <blockquote>{quote}</blockquote>
+  </div>;
+}
+
+function ChatReview({ findings, navigation }: { findings: ChatReviewFinding[]; navigation: ChatNavigation }) {
+  return <section className="ai-chat-results ai-chat-comparisons" aria-label="Rapprochements à vérifier">
+    <h4>Rapprochements à vérifier ({findings.length})</h4>
+    <p className="ai-hint">Ces constats sont des suggestions. Rien n’a été modifié.</p>
+    <ul className="ai-action-list">
+      {findings.map((item, index) => <li className="ai-action-row" key={index}>
+        <strong className="ai-chat-comparison-kind">{CHAT_REVIEW_LABELS[item.kind]}</strong>
+        <div className="ai-chat-review-sources">
+          <ChatReviewSourceCard source={item.older} quote={item.olderQuote} navigation={navigation} />
+          <ChatReviewSourceCard source={item.newer} quote={item.newerQuote} navigation={navigation} />
+        </div>
+        <p>{item.evidence}</p>
+        <p><strong>À vérifier : </strong>{item.recommendation}</p>
+      </li>)}
+    </ul>
+  </section>;
+}
+
 function ChatResults({ answer, navigation }: { answer: NonNullable<ChatTurn['answer']>; navigation: ChatNavigation }) {
   if (!answer.tasks.length && !answer.documents.length && !answer.sharedDocuments?.length) return null;
   return (
     <div className="ai-chat-results">
-      <h4>Résultats à ouvrir</h4>
+      <h4>Éléments à ouvrir</h4>
       <ul className="ai-chat-found">
         {answer.tasks.map((task) => (
           <li key={task.id}>
@@ -1030,8 +1067,9 @@ function ChatProposalRow({ item, navigation, onApply, onIgnore }: {
   const { label } = proposal;
   const body = proposal.kind === 'update_entry' ? proposal.preview ?? proposal.changes.content_md : 'content_md' in proposal ? proposal.content_md : undefined;
   const taskTitle = proposal.kind === 'update_task' ? proposal.changes.title ?? proposal.title
-    : proposal.kind === 'create_task_note' ? proposal.taskTitle : proposal.title;
+    : proposal.kind === 'create_task_note' || proposal.kind === 'link_task_document' ? proposal.taskTitle : proposal.title;
   const retry = item.status === 'failed';
+  const applyLabel = retry ? 'Réessayer' : proposal.kind === 'link_task_document' ? 'Lier les éléments' : 'Appliquer';
   const taskId = result?.taskId;
   // Une tâche créée s’ouvre par sa carte : sa note liée n’est pas proposée séparément.
   const entryId = proposal.kind === 'create_task' ? undefined : result?.entryId;
@@ -1044,9 +1082,16 @@ function ChatProposalRow({ item, navigation, onApply, onIgnore }: {
         <summary>Relire le texte proposé</summary>
         <pre>{body || 'Texte vide'}</pre>
       </details>}
-      {item.status === 'applying' && <p className="ai-hint" role="status">En cours…</p>}
+      {proposal.kind === 'link_task_document' && (item.status === 'open' || retry) && <>
+        <p className="ai-hint">Relie les éléments existants, sans créer de tâche ni recopier de note. Si la tâche est terminée, WorkLogs archive ses notes liées.</p>
+        <div className="ai-chat-open-results">
+          {navigation.onAppliedTask && <button className="ghost" type="button" onClick={() => navigation.onAppliedTask?.(proposal.taskId, proposal.taskTitle)}>Voir la tâche</button>}
+          <button className="ghost" type="button" onClick={() => navigation.onDocument(proposal.entryId)}>Voir le document</button>
+        </div>
+      </>}
+      {item.status === 'applying' && <p className="ai-hint" role="status">{proposal.kind === 'link_task_document' ? 'Enregistrement du lien…' : 'En cours…'}</p>}
       {item.status === 'applied' && <>
-        <p className="task-message" role="status">✓ Appliqué</p>
+        <p className="task-message" role="status">{proposal.kind === 'link_task_document' ? '✓ Lien enregistré' : '✓ Appliqué'}</p>
         {(taskId || entryId || sharedPath) && <div className="ai-chat-open-results">
           {taskId && navigation.onAppliedTask && <button className="ghost" type="button" onClick={() => navigation.onAppliedTask?.(taskId, taskTitle)}>Ouvrir la tâche</button>}
           {entryId && <button className="ghost" type="button" onClick={() => navigation.onDocument(entryId)}>{proposal.kind === 'create_procedure' || proposal.kind === 'update_entry' ? 'Ouvrir le document' : 'Ouvrir la note'}</button>}
@@ -1057,7 +1102,7 @@ function ChatProposalRow({ item, navigation, onApply, onIgnore }: {
       {retry && <p className="error" role="alert">{item.error}</p>}
       {(item.status === 'open' || retry) && (
         <div className="task-creator-actions">
-          <button className={retry ? 'ghost' : 'task-primary'} type="button" aria-label={`${retry ? 'Réessayer' : 'Appliquer'} : ${label}`} onClick={onApply}>{retry ? 'Réessayer' : 'Appliquer'}</button>
+          <button className={retry ? 'ghost' : 'task-primary'} type="button" aria-label={`${applyLabel} : ${label}`} onClick={onApply}>{applyLabel}</button>
           <button className="ghost" type="button" aria-label={`Ignorer : ${label}`} onClick={onIgnore}>Ignorer</button>
         </div>
       )}
