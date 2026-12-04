@@ -1,5 +1,13 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Réordonner les listes dans Écriture — 2026-12-04, v0.104.0
+
+- Une poignée apparaît au survol ou au focus en **Lire**. Elle se trouve dans la marge du champ
+  Markdown en **Écrire**. Le dépôt se fait dans la même liste et emporte les sous-listes avec
+  leur parent. L’état des cases est conservé et l’ordre est enregistré avec le brouillon.
+- Tests du déplacement au clavier, du glisser-déposer dans les deux modes et du Markdown
+  enregistré. `./scripts/check.sh` passe avec **2 454 tests**, dont un échec attendu.
+
 ## Mise à jour in-app : relancer sans NoNewPrivs — 2026-12-03, v0.101.1
 
 - `app.relaunch()` d'Electron démarre l’instance suivante avec `NoNewPrivs=1` (mesuré sur Electron

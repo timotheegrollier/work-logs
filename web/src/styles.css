@@ -2782,14 +2782,43 @@ button:disabled {
 .sheet.is-split {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
-.source {
+.source,
+.markdown-source-layout {
   font: 13.5px/1.65 var(--font-mono);
+  tab-size: 2;
+}
+.source {
   resize: none;
   min-height: 60vh;
   padding: 14px !important;
-  tab-size: 2;
   background: var(--surface);
   border-color: var(--line-soft);
+}
+.markdown-source {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+.markdown-source .source {
+  width: 100%;
+}
+.markdown-source-layout {
+  position: absolute;
+  inset: 0;
+  border: 1px solid transparent;
+  padding: 14px;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+.markdown-source-row {
+  position: relative;
+  min-height: 1lh;
+}
+.markdown-source-row::before {
+  content: attr(data-source-line);
+  visibility: hidden;
 }
 
 /* --- le rendu du document : la partie qu'on lit et qu'on imprime --- */
@@ -2866,28 +2895,71 @@ button:disabled {
   list-style: none;
   margin-left: -1.25em;
 }
-/* Réordonner une liste directement en mode Lire, sans mode Écrire. */
-.list-move-controls {
-  display: inline-flex;
-  gap: 0.15em;
-  margin-left: 0.4em;
-  vertical-align: middle;
-}
-.list-move {
-  width: 1.4em;
-  height: 1.4em;
+/* Les poignées restent dans la marge, hors du texte et des cases à cocher. */
+.list-drag-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 1.1em;
+  height: 1lh;
   padding: 0;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  cursor: pointer;
-  line-height: 1;
+  cursor: grab;
+  opacity: 0;
 }
-.list-move:hover,
-.list-move:focus-visible {
+.list-drag-handle::before {
+  content: '';
+  width: 8px;
+  height: 12px;
+  background: radial-gradient(circle, currentColor 1px, transparent 1.25px) 0 0 / 4px 4px;
+}
+.prose li[data-list-index] {
+  position: relative;
+}
+.prose li > .list-drag-handle {
+  inset-inline-start: -2.35em;
+  top: 0;
+}
+.prose li:has(> input[type='checkbox']) > .list-drag-handle {
+  inset-inline-start: -1.1em;
+}
+.prose :where(li:hover:not(:has(li:hover))) > .list-drag-handle {
+  opacity: 0.65;
+}
+.markdown-source .list-drag-handle {
+  inset-inline-start: -14px;
+  top: 0;
+  width: 14px;
+  pointer-events: auto;
+  opacity: 0.4;
+  outline-offset: -1px;
+}
+.list-drag-handle:is(:hover, :focus-visible) {
   color: var(--accent);
-  border-color: var(--accent);
+  opacity: 1;
+}
+.list-drag-handle:active {
+  cursor: grabbing;
+}
+.prose li[data-list-drop-side]::after,
+.markdown-source-row[data-drop-side]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  height: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.prose li[data-list-drop-side='before']::after,
+.markdown-source-row[data-drop-side='before']::after {
+  top: 0;
+}
+.prose li[data-list-drop-side='after']::after,
+.markdown-source-row[data-drop-side='after']::after {
+  bottom: 0;
 }
 .prose blockquote {
   margin: 1.2em 0;

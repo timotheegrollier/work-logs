@@ -271,14 +271,26 @@ describe('checklists Markdown', () => {
   });
 });
 
-describe('réordonnancement de liste en mode Lire', () => {
-  test('ajoute des boutons monter/descendre sur toutes les listes Markdown', () => {
-    const html = renderMarkdown('- a\n1. b\n', { interactiveCheckboxes: true });
+describe('poignées de glisser-déposer Markdown', () => {
+  test('ajoute une poignée aux puces et aux cases qui ont un voisin dans leur liste', () => {
+    const source = '- Première puce\n- [x] Une case\n\n### Autre liste\n\n- Élément isolé';
+    const html = renderMarkdown(source, { reorderableLists: true });
     const body = new DOMParser().parseFromString(html, 'text/html').body;
-    const items = [...body.querySelectorAll('li')];
-    expect(items.length).toBe(2);
-    expect(items.every((item) => item.querySelector('[data-list-move="up"]') && item.querySelector('[data-list-move="down"]'))).toBe(true);
-    expect(body.querySelector('[data-list-move-index="0"]')).toBeTruthy();
-    expect(body.querySelector('[data-list-move-index="1"]')).toBeTruthy();
+    const handles = [...body.querySelectorAll<HTMLButtonElement>('li > button[data-list-drag-handle]')];
+    expect(handles.map((handle) => [handle.draggable, handle.getAttribute('aria-label')])).toEqual([
+      [true, 'Déplacer l’élément 1'],
+      [true, 'Déplacer l’élément 2'],
+    ]);
+    expect(body.querySelector<HTMLInputElement>('input[type="checkbox"]')?.disabled).toBe(true);
+    expect(renderMarkdown(source, { interactiveCheckboxes: true })).not.toContain('data-list-drag-handle');
+  });
+
+  test('ignore les poignées et index ajoutés dans le HTML de la note', () => {
+    const source = '<ul><li data-list-index="7"><button data-list-drag-handle="7">Texte</button></li></ul>\n\n- a\n- b';
+    const html = renderMarkdown(source, { reorderableLists: true });
+    const body = new DOMParser().parseFromString(html, 'text/html').body;
+    expect(body.querySelector('ul:first-child [data-list-drag-handle]')).toBeNull();
+    expect(body.querySelector('ul:first-child [data-list-index]')).toBeNull();
+    expect(body.querySelectorAll('button[data-list-drag-handle]')).toHaveLength(2);
   });
 });

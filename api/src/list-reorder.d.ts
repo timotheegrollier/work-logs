@@ -19,5 +19,6 @@ export interface MarkdownListItem {
   siblingCount: number;
 }
 
-export function listItemPositions(source: string): MarkdownListItem[];
+export function listItemPositions(source: string, options?: { sameMarker?: boolean }): MarkdownListItem[];
 export function reorderMarkdownListItem(source: string, index: number, direction: 'up' | 'down'): string;
+export function moveMarkdownListItem(source: string, fromIndex: number, toIndex: number, placement: 'before' | 'after'): string;

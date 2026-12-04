@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const journal = (page: Page) => page.getByRole('region', { name: 'Journal', exact: true });
 const board = (page: Page) => page.getByRole('region', { name: 'Tâches', exact: true });
@@ -19,6 +19,24 @@ async function newEntry(page: Page, name: string, markdown = '') {
     await page.getByLabel('Contenu en Markdown').fill(markdown);
   }
   await expect(editor(page).getByText('Enregistré')).toBeVisible();
+}
+
+async function openListEntry(page: Page, name: string, content_md: string) {
+  const response = await page.request.post('/api/entries', { data: { title: name, content_md } });
+  expect(response.ok()).toBe(true);
+  const { id } = await response.json() as { id: string };
+  await page.reload();
+  await journal(page).getByText(name, { exact: true }).click();
+  return id;
+}
+
+async function dragListItem(source: Locator, target: Locator, side: 'before' | 'after') {
+  await expect(target).toBeVisible();
+  const { width, height } = (await target.boundingBox())!;
+  await source.dragTo(target, {
+    steps: 8,
+    targetPosition: { x: width / 2, y: height * (side === 'before' ? 0.25 : 0.75) },
+  });
 }
 
 test.beforeEach(async ({ page }) => {
@@ -98,6 +116,70 @@ test('le Markdown est vraiment mis en page', async ({ page }) => {
     .first()
     .evaluate((li) => getComputedStyle(li).listStyleType);
   expect(bullet).toBe('none');
+});
+
+test('réordonne les puces et les cases au glisser-déposer en mode Lire', async ({ page }) => {
+  const id = await openListEntry(page, 'Réordonner en lecture', [
+    '## Étapes', '', '- Préparer', '  - Sous-étape', '- Contrôler', '- Archiver', '',
+    '## Vérifications', '', '- [x] Vérifier', '- [ ] Envoyer',
+  ].join('\n'));
+  const preview = editor(page).getByRole('article', { name: 'Aperçu' });
+  const grab = (index: number) => preview.getByRole('button', { name: `Déplacer l’élément ${index}`, exact: true });
+  const lists = preview.locator(':scope > ul');
+  const bullets = lists.nth(0).locator(':scope > li');
+  const checklist = lists.nth(1).locator(':scope > li');
+
+  await dragListItem(grab(1), bullets.last(), 'after');
+  await expect(bullets).toHaveText([/^Contrôler$/, /^Archiver$/, /Préparer\s+Sous-étape/]);
+
+  await dragListItem(grab(6), checklist.first(), 'before');
+  await expect(checklist).toHaveText(['Envoyer', 'Vérifier']);
+  const sent = checklist.first().getByRole('checkbox');
+  await expect(sent).not.toBeChecked();
+  await expect(checklist.last().getByRole('checkbox')).toBeChecked();
+  await sent.click();
+  await expect(sent).toBeChecked();
+  await expect.poll(async () => (await (await page.request.get(`/api/entries/${id}`)).json()).content_md).toBe([
+    '## Étapes', '', '- Contrôler', '- Archiver', '- Préparer', '  - Sous-étape', '',
+    '## Vérifications', '', '- [x] Envoyer', '- [x] Vérifier',
+  ].join('\n'));
+
+  await page.reload();
+  await expect(bullets).toHaveText([/^Contrôler$/, /^Archiver$/, /Préparer\s+Sous-étape/]);
+  await expect(checklist).toHaveText(['Envoyer', 'Vérifier']);
+  await expect(sent).toBeChecked();
+});
+
+test('réordonne les puces et les cases dans la source Markdown en mode Écrire', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 980 });
+  const intro = 'Le paragraphe au-dessus de la liste occupe plusieurs lignes à l’écran. '.repeat(3).trim();
+  const id = await openListEntry(page, 'Réordonner en écriture', `${intro}\n\n- Première puce\n- [x] Vérifiée\n- [ ] À faire`);
+  await editor(page).getByRole('button', { name: 'Écrire', exact: true }).click();
+  const markdown = page.getByLabel('Contenu en Markdown');
+  const grab = (index: number) => editor(page).getByRole('button', { name: `Déplacer l’élément ${index}`, exact: true });
+  await expect(editor(page).getByRole('article', { name: 'Aperçu' })).toBeHidden();
+
+  await dragListItem(grab(3), grab(1), 'before');
+  await expect(markdown).toHaveValue(`${intro}\n\n- [ ] À faire\n- Première puce\n- [x] Vérifiée`);
+  const lastLine = (await grab(3).boundingBox())!;
+  const field = (await markdown.boundingBox())!;
+  const targetPosition = { x: 42, y: lastLine.y - field.y + lastLine.height * 0.75 };
+  await markdown.click({ position: targetPosition });
+  expect(await markdown.evaluate((field: HTMLTextAreaElement) => {
+    const lineStart = field.value.lastIndexOf('\n', field.selectionStart - 1) + 1;
+    return field.value.slice(lineStart).split('\n')[0];
+  })).toBe('- [x] Vérifiée');
+  await grab(2).dragTo(markdown, { steps: 8, targetPosition });
+  const reordered = `${intro}\n\n- [ ] À faire\n- [x] Vérifiée\n- Première puce`;
+  await expect(markdown).toHaveValue(reordered);
+  await expect(markdown).toBeFocused();
+
+  await markdown.press('Control+End');
+  await markdown.pressSequentially(' modifiée');
+  await expect.poll(async () => (await (await page.request.get(`/api/entries/${id}`)).json()).content_md).toBe(`${reordered} modifiée`);
+  await page.reload();
+  await editor(page).getByRole('button', { name: 'Écrire', exact: true }).click();
+  await expect(markdown).toHaveValue(`${reordered} modifiée`);
 });
 
 test('une carte se déplace d’une colonne à l’autre au glisser-déposer', async ({ page, request }) => {

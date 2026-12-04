@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { api, COLUMNS, PRIORITIES, dayLabel, formatSize, googleHelpUrl, isFollowed, subtasksMd, type Attachment, type Category, type Entry, type EntrySummary, type Project, type Priority, type RichDocument, type Status, type Task, type TaskMetadata } from '../lib';
 import { AiCancelled, aiUnavailableMessage, canUseAi, completeNote, draftProcedure, noteCompletionContext, parseChecklist, proofreadEntry, readAiSettings, suggestEntryTasks, suggestProcedure, suggestSubtasks, type AiWorkContext, type DraftedProcedure, type ExtractedAction } from '../ai-suggest';
 import { loadAiContext, selectedAiContext } from '../ai-context';
-import { checklistProgress, insertCodeFence, renderAiProposal, renderMarkdown, reorderMarkdownListItem, toggleChecklistItem } from '../markdown';
+import { checklistProgress, insertCodeFence, renderAiProposal, renderMarkdown, toggleChecklistItem } from '../markdown';
 import { markdownToRich, richToMarkdown } from '../rich-markdown';
 import { deleteAttachmentQuestion, downloadAttachment } from '../attachment-download';
 import { Autosave } from '../autosave';
@@ -18,7 +18,9 @@ import { AiRefinement } from './AiRefinement';
 import { CategoryPicker } from './CategoryPicker';
 import { FileIcon } from './FileIcon';
 import { InlineAttachmentPreview } from './InlineAttachmentPreview';
+import { MarkdownSource } from './MarkdownSource';
 import { FollowUpPanel } from './FollowUpPanel';
+import { MarkdownPreview } from './MarkdownPreview';
 import { AttachFromLinkedFolder, CopyAttachmentToLinkedFolder } from './ProcedureSharedFiles';
 
 // Chargés à la demande : l'éditeur riche (Tiptap) est le plus gros morceau du
@@ -244,10 +246,11 @@ export function EntryEditor({
   // cocher restent actives : `marked` les rend `disabled`, on retire ce seul
   // attribut. En mode Écrire, le textearea fait foi et les cases restent
   // inertes, comme l'aperçu de relecture IA.
-  const previewHtml = useMemo(
-    () => renderMarkdown(draft.content_md, { interactiveCheckboxes: !writing && !draft.content_json }),
-    [draft.content_md, writing, draft.content_json],
-  );
+  const markdownReading = !writing && !draft.content_json;
+  const previewHtml = useMemo(() => renderMarkdown(draft.content_md, {
+    interactiveCheckboxes: markdownReading,
+    reorderableLists: markdownReading,
+  }), [draft.content_md, markdownReading]);
 
   // Cocher une case en mode Lire inverse le statut dans le Markdown, qui est
   // enregistré comme une frappe : les cases du HTML rendu et celles du texte
@@ -259,15 +262,6 @@ export function EntryEditor({
   const onPreviewChecklistClick = (e: React.MouseEvent<HTMLElement>) => {
     if (writing || draft.content_json || syncing) return;
     const target = e.target as HTMLElement;
-    const move = target.closest<HTMLButtonElement>('button[data-list-move]');
-    if (move) {
-      e.preventDefault();
-      const index = Number(move.dataset.listMoveIndex);
-      const direction = move.dataset.listMove;
-      if (!Number.isInteger(index) || index < 0 || (direction !== 'up' && direction !== 'down')) return;
-      update({ content_md: reorderMarkdownListItem(draftRef.current.content_md, index, direction) });
-      return;
-    }
     if (target.tagName !== 'INPUT' || (target as HTMLInputElement).type !== 'checkbox') return;
     e.preventDefault();
     const index = Number(target.dataset.checklistIndex);
@@ -1300,21 +1294,19 @@ export function EntryEditor({
       {Boolean(googleSync?.preserved_elements) && <p className="google-preservation no-print">{integratedGoogle ? <>Cette copie locale conserve les éléments Google. <button className="ghost" disabled={syncing} onClick={() => void openIntegratedGoogle()}>Modifier les menus déroulants, pastilles et suggestions dans WorkLogs</button></> : <>Les éléments Google signalés restent conservés à l’envoi. Pour modifier un menu déroulant, une image ou une suggestion, <a href={googleUrl} target="_blank" rel="noopener noreferrer">ouvre cet onglet dans Google Docs</a>.</>}</p>}
       {draft.content_json ? <Suspense fallback={loading}><RichEditor key={richVersion} disabled={syncing} readOnly={hasModes && !writing} googleLinked={Boolean(googleSync)} entryId={entry.id} content={draft.content_json} onChange={(content_json) => update({ content_json })} /></Suspense> : <div className={'sheet' + (writing ? ' is-split' : '')}>
         {writing && (
-          <textarea
-            ref={sourceRef}
-            className="source no-print"
-            aria-label="Contenu en Markdown"
-            placeholder={'## Ce que j’ai fait\n\n- …\n\n> Décision : …'}
-            value={draft.content_md}
-            spellCheck
-            onChange={(e) => update({ content_md: e.target.value })}
+          <MarkdownSource
+            sourceRef={sourceRef}
+            source={draft.content_md}
+            disabled={syncing}
+            onChange={(content_md) => update({ content_md })}
           />
         )}
-        <article
-          className="prose"
-          aria-label="Aperçu"
+        <MarkdownPreview
+          html={previewHtml}
+          source={draft.content_md}
+          reorderable={markdownReading && !syncing}
+          onChange={content_md => update({ content_md })}
           onClick={onPreviewChecklistClick}
-          dangerouslySetInnerHTML={{ __html: previewHtml }}
         />
       </div>}
 

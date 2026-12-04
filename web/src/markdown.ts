@@ -20,25 +20,31 @@ marked.use({
  * l'éditeur veut des cases cliquables. `interactiveCheckboxes` retire cet
  * attribut sur les cases Markdown et les relie à leur position dans la note.
  */
-export function renderMarkdown(source: string, options: { interactiveCheckboxes?: boolean } = {}): string {
-  if (!options.interactiveCheckboxes) {
+export function renderMarkdown(source: string, options: { interactiveCheckboxes?: boolean; reorderableLists?: boolean } = {}): string {
+  if (!options.interactiveCheckboxes && !options.reorderableLists) {
     return DOMPurify.sanitize(marked.parse(source || '', { async: false }), { ADD_ATTR: ['target'] });
   }
-  // Seules les cases produites par le parseur sont reliées à un marqueur Markdown.
+  // Les éléments produits par Marked peuvent seuls agir sur le texte source.
   const renderer = new marked.Renderer();
   let marker = 'data-worklogs-box';
   const lowerSource = source.toLowerCase();
   for (let suffix = 1; lowerSource.includes(marker); suffix++) marker = `data-worklogs-box-${suffix}`;
   const renderCheckbox = renderer.checkbox;
+  const renderItem = renderer.listitem;
   renderer.checkbox = function (token) {
-    return renderCheckbox.call(this, token).replace('<input ', '<input ' + marker + ' ');
+    return renderCheckbox.call(this, token).replace('<input ', `<input ${marker} `);
+  };
+  renderer.listitem = function (token) {
+    return renderItem.call(this, token).replace(/^<li(?=>|\s)/, `<li ${marker}`);
   };
   const html = marked.parse(source || '', { async: false, renderer });
   const body = DOMPurify.sanitize(html, { ADD_ATTR: ['target'], RETURN_DOM: true }) as HTMLElement;
-  body.querySelectorAll('[data-checklist-index]').forEach((box) => box.removeAttribute('data-checklist-index'));
+  for (const attribute of ['data-checklist-index', 'data-list-index', 'data-list-drag-handle', 'data-list-drop-side']) {
+    body.querySelectorAll(`[${attribute}]`).forEach((element) => element.removeAttribute(attribute));
+  }
   const boxes = [...body.querySelectorAll<HTMLInputElement>(`input[${marker}]`)];
-  const items = getChecklistItems(source);
-  const aligned = boxes.length === items.length && boxes.every((box, index) => box.checked === items[index].checked);
+  const items = options.interactiveCheckboxes ? getChecklistItems(source) : [];
+  const aligned = options.interactiveCheckboxes && boxes.length === items.length && boxes.every((box, index) => box.checked === items[index].checked);
   boxes.forEach((box, index) => {
     box.removeAttribute(marker);
     if (aligned) {
@@ -46,35 +52,31 @@ export function renderMarkdown(source: string, options: { interactiveCheckboxes?
       box.removeAttribute('disabled');
     }
   });
-  // Mode Lire : réordonner n'importe quelle liste Markdown, pas seulement les cases.
-  const sourceItems = listItemPositions(source);
-  const renderedItems = [...body.querySelectorAll('li')];
+  const sourceItems = options.reorderableLists ? listItemPositions(source, { sameMarker: true }) : [];
+  const renderedItems = [...body.querySelectorAll<HTMLLIElement>(`li[${marker}]`)];
+  const listParents = new Map<string, HTMLElement | null>();
   if (renderedItems.length === sourceItems.length) {
     renderedItems.forEach((item, index) => {
-      item.dataset.listIndex = String(index);
-      // Conserver un élément de texte exact pour les requêtes accessibles, malgré les boutons ajoutés.
-      const textSpan = document.createElement('span');
-      textSpan.className = 'list-item-text';
-      for (const node of [...item.childNodes]) {
-        if (node.nodeType === Node.TEXT_NODE && (node.textContent ?? '').trim()) textSpan.appendChild(node);
-      }
-      if (textSpan.childNodes.length) item.appendChild(textSpan);
-      const moves = document.createElement('span');
-      moves.className = 'list-move-controls';
-      for (const [direction, label, title] of [['up', '↑', 'Monter'], ['down', '↓', 'Descendre']] as const) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'list-move';
-        button.dataset.listMove = direction;
-        button.dataset.listMoveIndex = String(index);
-        button.textContent = label;
-        button.title = title;
-        button.setAttribute('aria-label', `${title} l’élément ${index + 1}`);
-        moves.appendChild(button);
-      }
-      item.appendChild(moves);
+      const { listKey } = sourceItems[index];
+      if (!listParents.has(listKey)) listParents.set(listKey, item.parentElement);
+      if (listParents.get(listKey) !== item.parentElement) listParents.set(listKey, null);
     });
   }
+  renderedItems.forEach((item, index) => {
+    item.removeAttribute(marker);
+    const position = sourceItems[index];
+    if (!position || position.siblingCount < 2 || listParents.get(position.listKey) !== item.parentElement) return;
+    item.dataset.listIndex = String(index);
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'list-drag-handle no-print';
+    handle.draggable = true;
+    handle.dataset.listDragHandle = String(index);
+    handle.title = 'Glisser pour déplacer';
+    handle.setAttribute('aria-label', `Déplacer l’élément ${index + 1}`);
+    handle.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown');
+    item.prepend(handle);
+  });
   return body.innerHTML;
 }
 
@@ -170,4 +172,4 @@ export function toggleChecklistItem(source: string, index: number): string {
   return item ? updateChecklistItems(source, [{ index, checked: !item.checked }]) : source;
 }
 
-export { reorderMarkdownListItem, listItemPositions } from '../../api/src/list-reorder.js';
+export { listItemPositions, moveMarkdownListItem, reorderMarkdownListItem } from '../../api/src/list-reorder.js';

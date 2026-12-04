@@ -91,6 +91,28 @@ describe('écrire une entrée', () => {
     for (const box of within(writePreview).getAllByRole('checkbox')) expect(box).toBeDisabled();
   });
 
+  test('déplace un élément au clavier et garde sa poignée focalisée dans les deux modes', async () => {
+    const user = userEvent.setup();
+    const original = '- [ ] Relire\n- [x] Payer';
+    const reordered = '- [x] Payer\n- [ ] Relire';
+    const saved = () => row(api.db, 'SELECT content_md AS v FROM entries WHERE id=?', 'en_1').v;
+    seedData(api.db, { entries: [{ id: 'en_1', title: 'Note', content_md: original }] });
+    render(<App />);
+
+    const grab = (index: number) => screen.getByRole('button', { name: `Déplacer l’élément ${index}` });
+    (await screen.findByRole('button', { name: 'Déplacer l’élément 1' })).focus();
+    await user.keyboard('{ArrowDown}');
+    await waitFor(() => expect(saved()).toBe(reordered));
+    expect(grab(2)).toHaveFocus();
+
+    await user.click(screen.getByRole('button', { name: 'Écrire' }));
+    grab(2).focus();
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByLabelText('Contenu en Markdown')).toHaveValue(original);
+    await waitFor(() => expect(saved()).toBe(original));
+    expect(grab(1)).toHaveFocus();
+  });
+
   test('« Bloc de code » entoure de ``` les lignes sélectionnées, puis en insère un vide au curseur', async () => {
     const user = userEvent.setup();
     seedData(api.db, { entries: [{ id: 'en_1', title: 'Note', content_md: 'Relancer :\nsudo systemctl restart app\nPuis vérifier.' }] });

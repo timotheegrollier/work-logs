@@ -142,6 +142,11 @@ synchronisation Drive. Les anciennes sauvegardes reviennent sans catégorie.
    à droite passe de « Modifications en cours… » à « Enregistré ». `Ctrl+S` force l'envoi.
 4. **Lire** repasse en pleine largeur pour relire sans le code Markdown.
 
+**Réordonner une liste**. En **Lire**, survole une puce ou une case à cocher pour afficher sa
+poignée à gauche. En **Écrire**, la poignée est dans la marge du champ Markdown, même quand
+l’aperçu est masqué. Glisse-la avant ou après un autre élément de la liste. Un trait indique
+le point de dépôt. Avec le focus sur la poignée, les flèches `↑` et `↓` déplacent aussi l’élément.
+
 **Un bloc de code** (commande, script, extrait de configuration) : en mode **Écrire**, sélectionner
 les lignes puis cliquer **`{ }`** à côté de Écrire/Lire — elles sont entourées de ` ``` `. Sans
 sélection, le bouton insère un bloc vide au curseur : il n'y a plus qu'à coller ou taper le code.
