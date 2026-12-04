@@ -170,4 +170,4 @@ export function toggleChecklistItem(source: string, index: number): string {
   return item ? updateChecklistItems(source, [{ index, checked: !item.checked }]) : source;
 }
 
-export { reorderMarkdownListItem } from '../../api/src/list-reorder.js';
+export { reorderMarkdownListItem, listItemPositions } from '../../api/src/list-reorder.js';

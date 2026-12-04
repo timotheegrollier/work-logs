@@ -2352,7 +2352,27 @@ describe('application des propositions, sur la vraie API', () => {
     expect((await api.entry('e')).content_md).toBe(updated);
   });
 
-  test('écarte les cases non lues ou invalides et protège une checklist modifiée depuis la proposition', async () => {
+  test('propose réordonner une liste Markdown après lecture, sans toucher au cochage', async () => {
+  const original = '- a\n- [x] b\n  - a1\n- c\n';
+  const updated = '- [x] b\n  - a1\n- a\n- c\n';
+  seedData(server.db, { entries: [{ id: 'e', title: 'Liste', content_md: original }] });
+  const calls = stubAi(
+    json({ read_entries: [1] }),
+    json({ actions: [{ kind: 'update_entry', n: 1, list_reorder: { n: 1, direction: 'down' } }] }),
+  );
+  const { proposals, notice } = await ask({ text: 'Descends le premier point.', openEntryId: 'e' });
+  expect(notice).toBe('');
+  expect(user(calls[1])).toContain('"lists":[');
+  expect(proposals).toEqual([expect.objectContaining({
+    kind: 'update_entry',
+    changes: { content_md: updated },
+    expected: expect.objectContaining({ source_key: expect.any(String) }),
+  })]);
+  await expect(applyChatProposal(proposals[0])).resolves.toEqual({ entryId: 'e' });
+  expect((await api.entry('e')).content_md).toBe(updated);
+});
+
+test('écarte les cases non lues ou invalides et protège une checklist modifiée depuis la proposition', async () => {
     const original = '- [ ] Mesurer la pression\n- [ ] Vérifier la vanne';
     seedData(server.db, { entries: [{ id: 'e', title: 'Contrôle', content_md: original }] });
     const input = { text: 'Coche la mesure de pression.', openEntryId: 'e' };

@@ -14,7 +14,7 @@ import { AI_TIMEOUT_MS, AiCancelled, AiError, canUseAi, GEMINI_ENDPOINT, isAnony
 import { flushPendingSaves } from './autosave';
 import { toBase64 } from './docx-preview';
 import { api, ApiError, COLUMNS, convertChatPdf, dayLabel, isOverdue, plainText, PRIORITIES, priorityLabel, type AppState, type Category, type Entry, type EntryEditSnapshot, type EntrySummary, type Priority, type Project, type RichDocument, type SharedSearchResult, type Status, type Task, type TaskPlanningSnapshot } from './lib';
-import { getChecklistItems, hasHtmlOrImage, updateChecklistItems } from './markdown';
+import { getChecklistItems, hasHtmlOrImage, listItemPositions, reorderMarkdownListItem, updateChecklistItems } from './markdown';
 import { markdownToRich, richToMarkdown } from './rich-markdown';
 import { richExtensions } from './rich-extensions';
 import { findMatches } from './rich-search';
@@ -90,6 +90,7 @@ export const MAX_CHAT_IMAGE_MEDIA = 2;
 export const MAX_CHAT_PDF_MEDIA = 1;
 const MAX_BODY = 8000;
 const MAX_CHECKLIST_ITEMS = 50;
+const MAX_LIST_ITEMS = 50;
 const MAX_MODEL_CALLS = 4;
 const MAX_OVERVIEW_TASKS = 12;
 /**
@@ -137,12 +138,13 @@ Actions avec les seuls champs utiles (status : todo, doing, done ; priority : lo
 - {"kind":"create_procedure","title":"…","content":"…","project":"…","category":"…"}
 - {"kind":"create_task_note","n":3,"title":"…","content":"…"} pour une tâche sans note liée ; « n » désigne la tâche.
 - {"kind":"link_task_document","task":3,"document":2} pour associer une note ou procédure existante à une tâche existante (numéros de leurs catalogues respectifs). Utilise cette action plutôt que créer une tâche ou recopier une note. Une action par lien. S’il s’agit de deux tâches, la note principale de l’une peut être associée à l’autre uniquement si cette note est identifiée dans les documents ; n’invente pas de relation confirmée.
-- {"kind":"update_entry","n":2,"title":"…","content":"…","append_content":"…","text_edits":[{"find":"texte exact unique","replace":"nouveau texte"}],"checklist_updates":[{"n":1,"checked":true}],"entry_date":"…","status":"…","archived":true,"project":"…","category":"…"}
+- {"kind":"update_entry","n":2,"title":"…","content":"…","append_content":"…","text_edits":[{"find":"texte exact unique","replace":"nouveau texte"}],"checklist_updates":[{"n":1,"checked":true}],"list_reorder":{"n":1,"direction":"down"},"entry_date":"…","status":"…","archived":true,"project":"…","category":"…"}
 - {"kind":"create_shared_procedure","title":"…","content":"…","directory":1} pour un Word neuf dans un dossier repéré.
 À la création, Markdown sans HTML ni images, avec les faits connus et « À préciser » si nécessaire. Donne à chaque nouvelle tâche des sous-tâches « - [ ] » sous « ## Étapes », aux procédures des étapes, aux notes le contexte et les actions utiles. Coche « - [x] » seulement si fait avéré.
 Sans « project », utilise le projet de la catégorie ou le projet affiché. Statut et archivage sont indépendants.
 Pour « update_entry », choisis un seul champ texte : « append_content » pour un ajout, « text_edits » pour corriger une citation exacte unique, « content » pour réécrire après « read_entries » si editable:true. Préserve styles, objets, cases et format des listes (checklist → cases « - [ ] », puces → puces, numéros → numéros ; jamais de puces ordinaires après une checklist ni de paragraphe isolé). Une tâche s’écrit dans sa « note principale Dn » ; « cette tâche » peut désigner celle « créée ici ».
 Pour cocher des cases sur demande ou fait explicite, lis « checklist » et mets ses numéros dans « checklist_updates », sans « content ». Groupe par entrée.
+Pour réordonner une liste Markdown, lis « lists » et utilise « list_reorder » {"n":N,"direction":"up"|"down"} (pas « content », pas note riche), après « read_entries ».
 Hors périmètre : supprimer ou archiver une tâche ou un projet, lire Google Docs ou les annexes, remplacer un fichier partagé, agir hors de WorkLogs.
 Lectures seulement si nécessaires : « search » (3 mots, différents de la recherche déjà faite), « read_entries » (numéros de documents), « shared_search » (3 termes), « shared_list » (true : dossiers), « read_shared » (numéros de fichiers). Pour créer un Word, repère d’abord le dossier avec « shared_list » ou « shared_search ».
 Si une demande de suivi (« alors ? ») n’a pas de sujet dans l’échange, fais le point à partir de la note ouverte et des tâches en cours, puis suggère une étape.
@@ -311,6 +313,10 @@ function editableChecklist(source: Entry) {
   return source.content_json ? [] : getChecklistItems(source.content_md).slice(0, MAX_CHECKLIST_ITEMS);
 }
 
+function editableListItems(source: Entry) {
+  return source.content_json ? [] : listItemPositions(source.content_md).slice(0, MAX_LIST_ITEMS);
+}
+
 function historyLine({ role, text, question }: ChatHistoryItem, limit: number): string {
   const content = role === 'user' && text.includes('\n')
     ? JSON.stringify(text.length > limit ? `${text.slice(0, limit - 1)}…` : text)
@@ -358,7 +364,8 @@ function userPrompt(settings: AiSettings, input: ChatInput, context: ChatContext
       const editable = editableMarkdown(source);
       const body = editable ? markdown : asText();
       const checklist = editableChecklist(source).map(({ index, text, checked }) => ({ n: index + 1, text: clip(plainText(text), 180), checked }));
-      return [{ n: index + 1, content: editable ? body : clip(body, MAX_BODY), editable, ...(source.content_json && { format: 'rich' }), ...(checklist.length > 0 && { checklist }) }];
+      const lists = editableListItems(source).map((item) => ({ n: item.index + 1, kind: item.kind, sibling: item.siblingIndex + 1, of: item.siblingCount, nested: item.parent !== null, text: clip(plainText(item.raw), 180) }));
+      return [{ n: index + 1, content: editable ? body : clip(body, MAX_BODY), editable, ...(source.content_json && { format: 'rich' }), ...(checklist.length > 0 && { checklist }), ...(lists.length > 0 && { lists }) }];
     }))}`,
     !context.scope && input.allowSharedContent && 'Les extraits des fichiers du partage sont autorisés pour ce message.',
     sharedFiles.length > 0 && `Fichiers du partage (numéro. chemin relatif) :\n${sharedFiles.map(({ path }, index) => `${index + 1}. ${truncate(path, 240)}`).join('\n')}`,
@@ -794,6 +801,14 @@ function readChecklistUpdates(source: Entry, value: unknown) {
   });
 }
 
+function readListReorder(source: Entry, value: unknown) {
+  const items = editableListItems(source);
+  const { n, direction } = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const item = numbered(n, items)[0];
+  if (!Number.isInteger(n) || !item || (direction !== 'up' && direction !== 'down')) return refuse('numéro ou direction de liste invalide');
+  return { index: item.index, direction: direction as 'up' | 'down', text: item.raw };
+}
+
 function readProposal(raw: unknown, context: ChatContext, shownProject: string | null): ChatProposal {
   const action = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const { projects, today, category, categories } = context;
@@ -903,7 +918,7 @@ function readProposal(raw: unknown, context: ChatContext, shownProject: string |
     const changes: EntryChanges = changedFields(wanted, expected);
     let checklistLabels: string[] = [];
     let warning: string | undefined;
-    const contentFields = ['content', 'append_content', 'text_edits', 'checklist_updates'].filter((field) => action[field] !== undefined);
+    const contentFields = ['content', 'append_content', 'text_edits', 'checklist_updates', 'list_reorder'].filter((field) => action[field] !== undefined);
     if (contentFields.length > 1) return refuse(action.checklist_updates !== undefined
       ? 'proposer les cases séparément du remplacement du texte' : 'utiliser un seul type de modification du texte par action');
     if (action.checklist_updates !== undefined) {
@@ -916,6 +931,16 @@ function readProposal(raw: unknown, context: ChatContext, shownProject: string |
         changes.content_md = content;
         expected.source_key = entryMergeSourceKey(source);
         checklistLabels = updates.map(({ text, checked }) => `${checked ? 'cocher' : 'décocher'} « ${truncate(plainText(text), 80) || 'case sans libellé'} »`);
+      }
+    } else if (action.list_reorder !== undefined) {
+      const source = context.entriesRead.get(entry.id);
+      if (!source || source.content_json) return refuse('lire la note Markdown avant de réordonner une liste');
+      const reorder = readListReorder(source, action.list_reorder);
+      const content = reorderMarkdownListItem(source.content_md, reorder.index, reorder.direction);
+      if (content !== source.content_md) {
+        changes.content_md = content;
+        expected.source_key = entryMergeSourceKey(source);
+        checklistLabels = [`réordonner ${reorder.direction === 'up' ? 'vers le haut' : 'vers le bas'} « ${truncate(plainText(reorder.text), 80) || 'élément sans libellé'} »`];
       }
     } else if (action.content !== undefined) {
       const source = context.entriesRead.get(entry.id);
@@ -1357,7 +1382,7 @@ function actionEntrySources(value: Record<string, unknown> | null, context: Chat
     const action = raw as Record<string, unknown>;
     if (action.kind !== 'update_entry' || action.content !== undefined
       || !Number.isInteger(action.n) || action.checklist_updates !== undefined
-      || !['append_content', 'text_edits'].some((field) => action[field] !== undefined)) return [];
+      || !['append_content', 'text_edits', 'list_reorder'].some((field) => action[field] !== undefined)) return [];
     return numbered(action.n, context.documents).filter((entry) => !googleDocument(entry));
   }));
 }
