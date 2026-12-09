@@ -1,5 +1,15 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Images sources des tâches et notes de l’assistant — 2026-12-09, v0.105.0
+
+- WorkLogs ou Gemini lisent jusqu’à deux images par message. Les brouillons affichent les
+  images sources. **Appliquer** joint les originaux à la note créée ou à la note principale
+  de la tâche. Un nouvel essai reprend l’envoi sur la même entrée.
+- L’assistant relance une fois sans aperçu après une coupure du flux, puis présente les
+  propositions à valider. Si la relance échoue, il affiche les résultats locaux.
+- `./scripts/check.sh` passe avec **2 463 tests**, dont un échec attendu, et couvre
+  la copie des images après confirmation et la reprise d’une réponse interrompue.
+
 ## Réordonner les listes dans Écriture — 2026-12-04, v0.104.0
 
 - Une poignée apparaît au survol ou au focus en **Lire**. Elle se trouve dans la marge du champ
