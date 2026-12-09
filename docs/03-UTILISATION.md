@@ -560,6 +560,13 @@ et les statuts des tâches. **Autres propositions de tâches** relance la géné
   avec une structure et les informations disponibles. Les détails inconnus sont à préciser.
   Le brouillon d’une tâche est enregistré dans sa note. Dans la même conversation,
   « Complète le contenu de cette tâche » propose de modifier cette note.
+- « Lis cette capture et propose une note de synthèse et les tâches qui en découlent. »
+  L’assistant relève les détails visibles et s’appuie dessus pour rédiger les brouillons.
+  Tu peux aussi envoyer une image seule pour obtenir sa lecture et d’éventuelles propositions.
+  Par défaut, le brouillon affiche le nom des images lues dans le message. Pour reprendre une
+  image envoyée plus tôt et encore disponible dans le contexte, indique son nom dans ta demande.
+  Au clic sur **Appliquer**, WorkLogs ajoute les fichiers d’origine aux pièces jointes de la note
+  créée ou de la note principale de la tâche.
 - « Classe cette note dans Contrôles et marque-la terminée. » L’assistant peut créer et classer
   les notes et les procédures locales, changer leur date, leur statut ou leur archivage.
   Une entrée terminée reste dans le journal jusqu’à son archivage. Il peut aussi proposer de
@@ -583,10 +590,11 @@ Le service externe reçoit la demande, les derniers échanges de la conversation
 projet et ses repères, les catégories et des résumés des tâches, des entrées et de leurs liens.
 Quand une demande en a besoin, l’assistant peut consulter le texte d’entrées locales et les noms du partage.
 Pour les documents Google associés, le fournisseur reçoit les titres et les dates.
-WorkLogs extrait sur l’appareil le texte des fichiers Word, Excel et texte. Avec le service
-WorkLogs, les demandes avec une à trois images passent directement à Qwen 3.8 27B chez Groq
-s’il est disponible, puis aux modèles compatibles en secours. Au clic sur **Envoyer**,
-le Worker WorkLogs chez Cloudflare extrait le texte des PDF avant de le transmettre au modèle.
+WorkLogs extrait sur l’appareil le texte des fichiers Word, Excel et texte. **WorkLogs gratuit**
+et **Gemini avec une clé personnelle** peuvent lire jusqu’à deux images PNG, JPEG ou WebP par
+message. Le service WorkLogs essaie Qwen 3.8 27B chez Groq pour les images, puis les modèles
+compatibles en secours. Au clic sur **Envoyer**, le Worker WorkLogs chez Cloudflare extrait le
+texte des PDF avant de le transmettre au modèle.
 Un PDF sans texte extractible reste joint, marqué **Non lu**. Avec une clé Groq
 personnelle ou le modèle du navigateur, joins un extrait texte pour faire lire un PDF ou une image.
 La mention **Extrait** indique un contenu abrégé. Les autres pièces

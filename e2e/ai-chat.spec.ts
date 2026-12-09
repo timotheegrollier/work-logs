@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type APIRequestContext, type Locator, type Page, type Route } from '@playwright/test';
-import type { Task } from '../web/src/lib';
+import type { AppState, Entry, Task } from '../web/src/lib';
 import { readZip, readZipText } from '../web/src/zip';
 
 async function post(request: APIRequestContext, path: string, data: unknown) {
@@ -1100,10 +1100,12 @@ test('l’assistant discute du besoin, puis reçoit les réponses aux sondages d
   await expect(chat.getByRole('group', { name: 'Quand faut-il faire le point ?' })).toHaveCount(0);
 });
 
+const assistantImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7ePmUAAAAASUVORK5CYII=';
+
 test('l’assistant sans clé lit une image et un extrait de PDF dans le même message', async ({ page }) => {
   let conversions = 0;
   let inference = 0;
-  const image = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7ePmUAAAAASUVORK5CYII=';
+  const image = assistantImage;
   const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' };
   await page.route('https://worklogs-google.cocodexcocoder.workers.dev/ai/pdf', async (route) => {
     const request = route.request();
@@ -1151,6 +1153,75 @@ test('l’assistant sans clé lit une image et un extrait de PDF dans le même m
   await expect(sent.getByText('photo.png')).toBeVisible();
   expect(conversions).toBe(1);
   expect(inference).toBe(1);
+});
+
+test('l’assistant analyse une image puis joint l’original à la tâche et à la note confirmées', async ({ page, request }) => {
+  const project = await post(request, '/api/projects', { name: 'Atelier photo' });
+  const filename = 'Relevé de contrôle.png';
+  const buffer = Buffer.from(assistantImage, 'base64');
+  const taskTitle = 'Contrôler le manomètre';
+  const noteTitle = 'Relevé de pression';
+  const readProject = async () => (await (await request.get(`/api/state?project_id=${project.id}`)).json()) as AppState;
+  try {
+    await page.addInitScript((projectId) => localStorage.setItem('worklogs-project', projectId), project.id);
+    await page.route('**/chat/completions', (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: completionHeaders });
+      expect(request.url()).toBe('https://worklogs-google.cocodexcocoder.workers.dev/ai/chat/completions');
+      expect(request.postDataJSON().messages[1].content).toEqual([
+        { type: 'text', text: expect.stringContaining(filename) },
+        { type: 'image_url', image_url: { url: `data:image/png;base64,${assistantImage}` } },
+      ]);
+      return fulfillCompletion(route, {
+        reply: 'Je propose une tâche de contrôle et une note de relevé.',
+        actions: [
+          { kind: 'create_task', title: taskTitle, content: '## Étapes\n\n- [ ] Vérifier la graduation du manomètre.' },
+          { kind: 'create_note', title: noteTitle, content: 'Le relevé affiche trois bars.' },
+        ],
+      });
+    });
+    let uploads = 0;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/uploads')) uploads++;
+    });
+
+    await page.goto('/');
+    await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
+    const chat = assistant(page);
+    await chat.getByLabel('Fichiers à joindre').setInputFiles({ name: filename, mimeType: 'image/png', buffer });
+    await messageField(page).fill('Lis l’image et prépare une tâche et une note à partir du relevé.');
+    await chat.getByRole('button', { name: 'Envoyer', exact: true }).click();
+
+    const applyTask = chat.getByRole('button', { name: /^Appliquer : Créer la tâche « Contrôler le manomètre »/ });
+    const applyNote = chat.getByRole('button', { name: /^Appliquer : Créer la note « Relevé de pression »/ });
+    await expect(applyTask).toBeVisible();
+    await expect(applyNote).toBeVisible();
+    await expect(chat.getByRole('list', { name: 'Images de la proposition' }).getByText(filename)).toHaveCount(2);
+    expect(await readProject()).toMatchObject({ tasks: [], entries: [] });
+    expect(uploads).toBe(0);
+
+    await applyTask.click();
+    await expect(chat.getByText('✓ Appliqué', { exact: true })).toHaveCount(1);
+    await applyNote.click();
+    await expect(chat.getByText('✓ Appliqué', { exact: true })).toHaveCount(2);
+    const { tasks, entries } = await readProject();
+    expect(tasks).toEqual([expect.objectContaining({ title: taskTitle })]);
+    expect(entries).toHaveLength(2);
+    expect(entries.find(({ id }) => id === tasks[0].entry_id)).toMatchObject({ title: taskTitle });
+    expect(entries.some(({ title }) => title === noteTitle)).toBe(true);
+
+    for (const { id } of entries) {
+      const response = await request.get(`/api/entries/${id}`);
+      expect(response.ok()).toBe(true);
+      const entry = await response.json() as Entry;
+      expect(entry.attachments).toEqual([expect.objectContaining({ filename, mime: 'image/png', size: buffer.length })]);
+      const original = await request.get(`/api/files/${entry.attachments[0].stored}`);
+      expect(original.ok()).toBe(true);
+      expect(await original.body()).toEqual(buffer);
+    }
+  } finally {
+    await cleanProject(page, request, project.id);
+  }
 });
 
 test('sélectionne, colle et dépose des pièces, puis récupère le brouillon avant de l’envoyer', async ({ page }) => {

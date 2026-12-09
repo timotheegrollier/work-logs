@@ -79,7 +79,7 @@ export function createApp({ db, uploadDir, staticDir = null, google = null, auto
     storage: multer.diskStorage({
       destination: (_req, _file, cb) => cb(null, uploadDir),
       filename: (_req, file, cb) =>
-        cb(null, Date.now().toString(36) + '_' + file.originalname.replace(/[^\w.\-]+/g, '_')),
+        cb(null, uid() + '_' + file.originalname.replace(/[^\w.\-]+/g, '_')),
     }),
     limits: { fileSize: 100 * 1024 * 1024 },
   });

@@ -1,6 +1,6 @@
 import { extensionOf, fileFamily, imageMime, looksLikePdf, previewKind } from './file-preview';
 import { compressChatImage } from './image-compress';
-import { imageSize } from './image-size';
+import { imageSize, type ImageSize } from './image-size';
 import { decodeText } from './text-codec';
 
 const MIB = 1024 * 1024;
@@ -17,14 +17,27 @@ const OFFICE_ZIP_LIMITS = { archive: MAX_OFFICE_BYTES, entries: 1000, entry: 2 *
 const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 export type ChatAttachment = { id: string; name: string; truncated?: boolean } & (
+  | { kind: 'image'; file: Blob; dimensions?: ImageSize; text?: never }
   | { kind: 'text' | 'link'; text: string; file?: never }
-  | { kind: 'pdf' | 'image' | 'file'; file: Blob; text?: never }
+  | { kind: 'pdf' | 'file'; file: Blob; text?: never }
 );
+type ChatImageAttachment = Extract<ChatAttachment, { kind: 'image' }>;
 
 const attachmentId = () => crypto.randomUUID?.() ?? `attachment-${Date.now()}-${Math.random()}`;
 
 export function chatAttachmentBytes(attachment: ChatAttachment): number {
   return attachment.file?.size ?? new TextEncoder().encode(attachment.text).length;
+}
+
+// Une version allégée sert aux appels IA. La conversation garde le fichier à joindre au journal.
+const preparedImages = new WeakMap<Blob, Promise<Blob>>();
+export function prepareChatImage({ file, name, dimensions }: ChatImageAttachment): Promise<Blob> {
+  if (!dimensions) return Promise.resolve(file); // L’ancien historique contient déjà l’image préparée.
+  const cached = preparedImages.get(file);
+  if (cached) return cached;
+  const prepared = compressChatImage(new File([file], name, { type: file.type }), dimensions);
+  preparedImages.set(file, prepared);
+  return prepared;
 }
 
 export function createChatLink(value: string): ChatAttachment {
@@ -111,9 +124,7 @@ export async function readChatAttachment(file: File): Promise<ChatAttachment> {
     // Les métadonnées JPEG peuvent précéder le segment qui indique ses dimensions.
     const size = imageSize(raster === 'image/jpeg' ? new Uint8Array(await file.arrayBuffer()) : head);
     if (!size?.width || !size.height || size.width * size.height > MAX_IMAGE_PIXELS) return opaque();
-    // Le nom est conservé ; seul le contenu et le type changent si l'image est réduite.
-    const source = new File([file], name, { type: raster });
-    return { id: attachmentId(), kind: 'image', name, file: await compressChatImage(source, size) };
+    return { id: attachmentId(), kind: 'image', name, file: file.slice(0, file.size, raster), dimensions: size };
   }
 
   const excel = extensionOf(file.name) === 'xlsx' || file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';

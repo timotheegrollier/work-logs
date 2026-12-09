@@ -293,7 +293,9 @@ répondent au besoin exposé dans chaque exemple.
 | Assistant : « Qu’est-ce qui est en retard ? » | Ne cite que des tâches réelles ; les boutons sous la réponse ouvrent les bonnes. |
 | Assistant : « Crée une tâche pour vendredi » | Date calculée depuis le jour courant ; la proposition dit ce qui sera écrit ; rien avant **Appliquer**. |
 | Assistant : mot présent seulement au fond d’une vieille note | La note remonte par la recherche locale ou une lecture supplémentaire. Le message utilise jusqu’à quatre étapes IA, hors modèle de secours. Une recherche locale seule qui ne trouve rien de nouveau ne coûte pas d’autre appel. |
-| Assistant : « Crée une note avec cette image », ou avec du HTML | Action écartée et annoncée : ni image ni HTML ; une commande citant `<VirtualHost>` dans un bloc de code passe. |
+| Assistant : analyser une capture et proposer une note et une tâche | Les deux brouillons reprennent les informations visibles et affichent le nom de la capture. **Appliquer** joint le fichier d’origine à la note créée et à la note principale de la tâche, selon les propositions validées. |
+| Assistant : « Crée une note à partir de la capture envoyée plus tôt » | Le brouillon affiche le nom de la capture demandée si elle est encore disponible dans le contexte. **Appliquer** l’ajoute aux pièces jointes de la nouvelle note. |
+| Assistant : proposition contenant un lien d’image Markdown ou du HTML | L’assistant écarte l’action et annonce le motif. Une commande citant `<VirtualHost>` dans un bloc de code passe. |
 | Assistant : terminer une tâche ayant des documents liés | La proposition annonce leur archivage avant le clic. |
 | Assistant : créer une tâche avec quelques informations | Un brouillon est visible avant validation. Après application, **Ouvrir la tâche** mène à la carte ; aucun bouton **Ouvrir la note** n’est proposé pour cette création. Un nouvel échange peut compléter la même entrée et ouvrir le résultat. Une note homonyme indépendante garde son contenu. |
 | Assistant : « Supprime cette tâche » | Refus en clair. |

@@ -34,6 +34,22 @@ describe('pièces jointes', () => {
     assert.match(res.headers.get('content-disposition'), /compte/);
   });
 
+  test('conserve les contenus de deux fichiers homonymes envoyés à la même milliseconde', async (t) => {
+    const [first, second] = await Promise.all([make.entry(api), make.entry(api)]);
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const [a, b] = await Promise.all([
+      api.upload('releve.txt', 'premier relevé', { entry_id: first.id }),
+      api.upload('releve.txt', 'second relevé', { entry_id: second.id }),
+    ]);
+
+    assert.equal(a.status, 201);
+    assert.equal(b.status, 201);
+    assert.notEqual(a.body.stored, b.body.stored);
+    const responses = await Promise.all([a, b].map(({ body }) => fetch(`${api.base}/api/files/${body.stored}`)));
+    assert.deepEqual(await Promise.all(responses.map((response) => response.text())), ['premier relevé', 'second relevé']);
+  });
+
   test('refuse un upload sans entrée valide, sans laisser de fichier orphelin', async () => {
     for (const fields of [{}, { entry_id: '' }, { entry_id: 'en_nope' }]) {
       const up = await api.upload('x.txt', 'x', fields);

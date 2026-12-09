@@ -1,9 +1,11 @@
 import { useRef, type ComponentProps } from 'react';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { applyChatProposal, askAssistant, type ChatAnswer, type ChatProposal } from '../ai-chat';
 import { AiCancelled, BROWSER_AI_ENDPOINT, BROWSER_AI_MODEL, saveAiSettings } from '../ai-suggest';
-import type { EntrySummary, Task } from '../lib';
+import * as attachmentDownload from '../attachment-download';
+import { api, type Attachment, type Entry, type EntrySummary, type Task } from '../lib';
+import { pngImage } from '../test/docx-fixture';
 import { AiChat } from './AiChat';
 
 vi.mock('../ai-chat', async (importOriginal) => ({
@@ -805,6 +807,52 @@ describe('assistant : propositions', () => {
     expect(applyProposal.mock.calls[1][0]).toBe(proposal);
     expect(chat().queryByRole('alert')).not.toBeInTheDocument();
     expect(onChanged).toHaveBeenCalledTimes(2);
+  });
+
+  test('reprend l’ajout des images d’un échange précédent sans recréer la tâche ni renvoyer une image enregistrée', async () => {
+    render(<Host />);
+    const first = new File([new Uint8Array(pngImage(2, 3))], 'Pompe.png', { type: 'image/png' });
+    const second = new File([new Uint8Array(pngImage(3, 4))], 'Plaque.png', { type: 'image/png' });
+    fireEvent.change(chat().getByLabelText('Fichiers à joindre'), { target: { files: [first, second] } });
+    await chat().findByText('Plaque.png');
+    const read = answer({ reply: 'La photo montre une plaque et une pompe.' });
+    ask.mockResolvedValueOnce(read);
+    fireEvent.click(chat().getByRole('button', { name: 'Envoyer' }));
+    await chat().findByText(read.reply);
+    const sourceImages = ask.mock.calls[0][1].attachments!.map(({ id, name }) => ({ id, name }));
+
+    const taskTitle = 'Relever la référence de la pompe';
+    const proposal = { ...createTask(taskTitle), sourceImages };
+    await answered(answer({ reply: 'Voici la tâche avec ses images.', proposals: [proposal] }), 'Crée la tâche et joins les images.');
+
+    const stored: Attachment = {
+      id: 'at_saved', entry_id: 'en_pompe', filename: first.name, mime: first.type, size: first.size, stored: 'pompe.png', created_at: '',
+    };
+    const sameName = { ...stored, id: 'at_other', stored: 'autre-pompe.png' };
+    const differentBytes = new Uint8Array(await first.arrayBuffer());
+    differentBytes[differentBytes.length - 1] ^= 1;
+    const entry = vi.spyOn(api, 'entry').mockResolvedValue({ attachments: [sameName, stored] } as Entry);
+    const download = vi.spyOn(attachmentDownload, 'readAttachmentBlob')
+      .mockResolvedValueOnce(new Blob([differentBytes], { type: first.type }))
+      .mockResolvedValueOnce(first);
+    const upload = vi.spyOn(api, 'upload')
+      .mockRejectedValueOnce(new Error('Réponse perdue.'))
+      .mockResolvedValueOnce({ ...stored, id: 'at_second', filename: second.name });
+    onTestFinished(() => { entry.mockRestore(); download.mockRestore(); upload.mockRestore(); });
+    applyProposal.mockResolvedValueOnce({ taskId: 'tk_pompe', entryId: 'en_pompe' });
+    expect(upload).not.toHaveBeenCalled();
+
+    fireEvent.click(proposalButton(`Appliquer : ${label(taskTitle)}`));
+    expect(await chat().findByRole('alert')).toHaveTextContent('L’ajout de l’image « Pompe.png » a échoué.');
+    expect(chat().queryByRole('button', { name: 'Régénérer la réponse' })).not.toBeInTheDocument();
+
+    fireEvent.click(proposalButton(`Réessayer : ${label(taskTitle)}`));
+    expect(await chat().findByText('✓ Appliqué')).toBeInTheDocument();
+    expect(applyProposal).toHaveBeenCalledOnce();
+    expect(entry).toHaveBeenCalledExactlyOnceWith('en_pompe');
+    expect(download.mock.calls).toEqual([[sameName], [stored]]);
+    expect(upload.mock.calls.map(([file, id]) => [file.name, id])).toEqual([[first.name, 'en_pompe'], [second.name, 'en_pompe']]);
+    expect(new Uint8Array(await upload.mock.calls[1][0].arrayBuffer())).toEqual(new Uint8Array(await second.arrayBuffer()));
   });
 
   test('« Tout appliquer » reprend aussi les échecs, avec leur première date', async () => {

@@ -58,10 +58,14 @@ function serveLocalFile(pathname) {
           got.onsuccess = () => {
             const found = (got.result || []).find((row) => row && row.stored === stored);
             if (found && found.blob) {
+              const filename = String(found.filename || stored).replace(/[\x00-\x1f\x7f\ud800-\udfff]/gu, '_');
+              // Les en-têtes Fetch sont limités aux octets. Le nom Unicode passe dans filename*.
+              const ascii = filename.replace(/[^\x20-\x7e]|["\\]/gu, '_');
+              const utf8 = encodeURIComponent(filename).replace(/['()*]/g, (char) => '%' + char.charCodeAt(0).toString(16).toUpperCase());
               done(new Response(found.blob, {
                 headers: {
                   'Content-Type': found.mime || 'application/octet-stream',
-                  'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${String(found.filename || stored).replace(/["\\]/g, '_')}"`,
+                  'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${utf8}`,
                 },
               }));
             } else missing();

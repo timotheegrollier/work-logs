@@ -4,6 +4,7 @@ import { aiUsageLabel } from '../ai-budget';
 import { AI_USED_EVENT, aiModelName } from '../ai-status';
 import { applyChatProposal, askAssistant, chatStarters, isProjectTaskIdeasRequest, MAX_CHAT_MESSAGE, MORE_PROJECT_TASK_IDEAS_PROMPT, PROJECT_TASK_IDEAS_PROMPT, type ChatHistoryItem, type ChatProposal, type ChatQuestion, type ChatStarter } from '../ai-chat';
 import { chatAttachmentBytes, createChatLink, MAX_CHAT_ATTACHMENTS, MAX_CHAT_ATTACHMENT_BYTES, readChatAttachment, type ChatAttachment } from '../ai-chat-attachments';
+import { attachChatImages, resolveChatImages } from '../ai-chat-image-files';
 import { AiCancelled, aiDailyDefault, isLocalOnlyAi, readAiSettings, truncate } from '../ai-suggest';
 import { COLUMNS, type Task } from '../lib';
 import { CHAT_REVIEW_LABELS, type ChatReviewFinding, type ChatReviewSource } from '../ai-chat-review';
@@ -450,6 +451,9 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
     const run = async () => {
       for (const { item, index } of queued) {
         try {
+          const sources = item.proposal.sourceImages ?? [];
+          const session = currentSessions.current.find(({ id }) => id === sessionId);
+          const images = sources.length ? resolveChatImages(sources, session?.turns.flatMap(({ attachments }) => attachments ?? []) ?? []) : [];
           if (!item.since) {
             // Après un rechargement, une écriture déjà envoyée se reprend avec le même repère.
             const saved = patchProposal(sessionId, turnId, index, { since: new Date().toISOString() });
@@ -458,8 +462,14 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
               throw new Error('Impossible de préparer l’écriture de cette proposition. Réessaie.');
             }
           }
-          const result = await applyChatProposal(item.proposal, item.since ? { since: item.since } : undefined);
-          patchProposal(sessionId, turnId, index, { status: 'applied', result: result || undefined });
+          const result = item.result ?? (await applyChatProposal(item.proposal, item.since ? { since: item.since } : undefined) || undefined);
+          if (images.length) {
+            if (!result?.entryId) throw new Error('L’entrée à laquelle joindre ces images est introuvable.');
+            const saved = patchProposal(sessionId, turnId, index, { result });
+            if (saved && !await saved) throw new Error('L’entrée est créée. Impossible de préparer l’ajout des images. Réessaie.');
+            await attachChatImages(result.entryId, images, Boolean(item.since));
+          }
+          patchProposal(sessionId, turnId, index, { status: 'applied', result });
         } catch (cause) {
           patchProposal(sessionId, turnId, index, { status: 'failed', error: (cause as Error).message || 'Impossible d’appliquer cette proposition.' });
         } finally {
@@ -779,7 +789,7 @@ function ChatPane({
               const localFallback = Boolean(answer && !answer.usedAi && answer.notice);
               const targets = (answer?.proposals ?? []).map((item, index) => ({ item, index })).filter(({ item }) => item.status === 'open' || item.status === 'failed');
               // Une action appliquée doit rester visible : on ne régénère que ce qui n’a rien écrit.
-              const canRegenerate = latest && !busy && !reading && !answer?.proposals.some(({ status }) => status === 'applied' || status === 'applying');
+              const canRegenerate = latest && !busy && !reading && !answer?.proposals.some(({ status, result }) => status === 'applied' || status === 'applying' || result);
               return (
                 <div className={'ai-chat-turn' + (latest ? ' is-latest' : '')} key={turn.id}>
                   <div className="ai-chat-user" role="group" aria-label="Ton message">
@@ -1064,7 +1074,7 @@ function ChatProposalRow({ item, navigation, onApply, onIgnore }: {
   onIgnore: () => void;
 }) {
   const { proposal, result } = item;
-  const { label } = proposal;
+  const { label, sourceImages } = proposal;
   const body = proposal.kind === 'update_entry' ? proposal.preview ?? proposal.changes.content_md : 'content_md' in proposal ? proposal.content_md : undefined;
   const taskTitle = proposal.kind === 'update_task' ? proposal.changes.title ?? proposal.title
     : proposal.kind === 'create_task_note' || proposal.kind === 'link_task_document' ? proposal.taskTitle : proposal.title;
@@ -1082,6 +1092,9 @@ function ChatProposalRow({ item, navigation, onApply, onIgnore }: {
         <summary>Relire le texte proposé</summary>
         <pre>{body || 'Texte vide'}</pre>
       </details>}
+      {sourceImages?.length ? <ul className="ai-chat-attachments" aria-label="Images de la proposition">
+        {sourceImages.map(({ id, name }) => <li key={id} title={name}><span>{name}</span></li>)}
+      </ul> : null}
       {proposal.kind === 'link_task_document' && (item.status === 'open' || retry) && <>
         <p className="ai-hint">Relie les éléments existants, sans créer de tâche ni recopier de note. Si la tâche est terminée, WorkLogs archive ses notes liées.</p>
         <div className="ai-chat-open-results">
@@ -1090,20 +1103,22 @@ function ChatProposalRow({ item, navigation, onApply, onIgnore }: {
         </div>
       </>}
       {item.status === 'applying' && <p className="ai-hint" role="status">{proposal.kind === 'link_task_document' ? 'Enregistrement du lien…' : 'En cours…'}</p>}
-      {item.status === 'applied' && <>
+      {item.status === 'applied' && (
         <p className="task-message" role="status">{proposal.kind === 'link_task_document' ? '✓ Lien enregistré' : '✓ Appliqué'}</p>
-        {(taskId || entryId || sharedPath) && <div className="ai-chat-open-results">
+      )}
+      {(item.status === 'applied' || retry) && (taskId || entryId || sharedPath) && (
+        <div className="ai-chat-open-results">
           {taskId && navigation.onAppliedTask && <button className="ghost" type="button" onClick={() => navigation.onAppliedTask?.(taskId, taskTitle)}>Ouvrir la tâche</button>}
           {entryId && <button className="ghost" type="button" onClick={() => navigation.onDocument(entryId)}>{proposal.kind === 'create_procedure' || proposal.kind === 'update_entry' ? 'Ouvrir le document' : 'Ouvrir la note'}</button>}
           {sharedPath && <button className="ghost" type="button" onClick={() => navigation.onSharedDocument(sharedPath)}>Ouvrir le fichier partagé</button>}
-        </div>}
-      </>}
+        </div>
+      )}
       {item.status === 'ignored' && <p className="ai-hint">Ignorée</p>}
       {retry && <p className="error" role="alert">{item.error}</p>}
       {(item.status === 'open' || retry) && (
         <div className="task-creator-actions">
           <button className={retry ? 'ghost' : 'task-primary'} type="button" aria-label={`${applyLabel} : ${label}`} onClick={onApply}>{applyLabel}</button>
-          <button className="ghost" type="button" aria-label={`Ignorer : ${label}`} onClick={onIgnore}>Ignorer</button>
+          {!result && <button className="ghost" type="button" aria-label={`Ignorer : ${label}`} onClick={onIgnore}>Ignorer</button>}
         </div>
       )}
     </li>

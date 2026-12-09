@@ -176,15 +176,48 @@ describe('pièces jointes de la conversation', () => {
 
   test('transmet une image et un PDF récupéré de la conversation dans un format compatible', async () => {
     mockState();
-    const calls = stubAi(json({ reply: 'Image et PDF lus.' }));
+    const calls = stubAi(json({ reply: 'Image et PDF lus.', actions: [{ kind: 'create_task', title: 'Vérifier l’atelier' }] }));
     const pdf: ChatAttachment = { id: 'pdf', name: 'guide.pdf', kind: 'pdf', file: new Blob(['%PDF-'], { type: 'application/pdf' }) };
     const image: ChatAttachment = { id: 'photo', name: 'atelier.png', kind: 'image', file: new Blob(['PNG'], { type: 'image/png' }) };
-    await expect(ask({ text: '', attachments: [image], history: [{ role: 'user', text: '', attachments: [pdf] }] })).resolves.toMatchObject({ usedAi: true });
+    await expect(ask({ text: '', attachments: [image], history: [{ role: 'user', text: '', attachments: [pdf] }] })).resolves.toMatchObject({
+      usedAi: true, proposals: [{ kind: 'create_task', sourceImages: [{ id: 'photo', name: 'atelier.png' }] }],
+    });
     expect(user(calls[0])).toEqual([
-      { type: 'text', text: expect.stringContaining('Si mon objectif reste indéterminé') },
+      { type: 'text', text: expect.stringContaining('Analyse les images que je viens de joindre.') },
       { type: 'image_url', image_url: { url: 'data:image/png;base64,UE5H' } },
       { type: 'file', file: { filename: 'guide.pdf', file_data: 'data:application/pdf;base64,JVBERi0=' } },
     ]);
+  });
+
+  test('joint les images du message, et les images précédentes seulement sur référence vérifiée', async () => {
+    mockState();
+    const pdf: ChatAttachment = { id: 'pdf', name: 'relevé.pdf', kind: 'pdf', file: new Blob(['%PDF-'], { type: 'application/pdf' }) };
+    const photo = { id: 'pression', name: 'pression.png' };
+    const previous = { id: 'pompe', name: 'pompe.png' };
+    const image = (ref: typeof photo): ChatAttachment => ({
+      ...ref, kind: 'image', file: new Blob(['PNG'], { type: 'image/png' }),
+    });
+    const note = (title: string, image_parts?: number[]) => ({ kind: 'create_note', title, content: 'Relevé de contrôle.', image_parts });
+    stubAi(json({ actions: [
+      { kind: 'create_task', title: 'Vérifier la pression' },
+      note('Image demandée du message précédent', [3]),
+      note('Note sans image', []),
+      note('Référence PDF invalide', [1]),
+    ] }), json({ actions: [note('Note sur la pompe', [1])] }), json({ actions: [note('Note indépendante')] }));
+    const history = [{ role: 'user' as const, text: 'Voici la pompe.', attachments: [image(previous)] }];
+    const answer = await ask({ text: 'Compare les relevés et prépare des tâches et des notes.', attachments: [pdf, image(photo)], history });
+    expect(answer.proposals).toEqual([
+      expect.objectContaining({ title: 'Vérifier la pression', sourceImages: [photo] }),
+      expect.objectContaining({ title: 'Image demandée du message précédent', sourceImages: [previous] }),
+      expect.objectContaining({ title: 'Note sans image' }),
+    ]);
+    expect(answer.proposals[2]).not.toHaveProperty('sourceImages');
+    expect(answer.notice).toContain('image source inconnue');
+    const fromPrevious = await ask({ text: 'Reprends la capture précédente pour créer une note.', history });
+    expect(fromPrevious.proposals).toEqual([expect.objectContaining({ title: 'Note sur la pompe', sourceImages: [previous] })]);
+    const followup = await ask({ text: 'Crée une note indépendante.', history });
+    expect(followup.proposals).toHaveLength(1);
+    expect(followup.proposals[0]).not.toHaveProperty('sourceImages');
   });
 
   test('deux images au plus et un PDF au plus par message, le reste reste lisible mais non envoyé', async () => {

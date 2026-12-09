@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { ApiError, type Entry, type EntryEditSnapshot } from '../lib';
 import {
   applySyncSnapshot,
@@ -555,6 +555,23 @@ describe('projets et fichiers', () => {
     await expect(localApi.upload({ ...file, size: 200 * 1024 * 1024 } as File, entry.id)).rejects.toThrow('100 Mo max');
     expect(await localApi.deleteAttachment(saved.id)).toEqual({ ok: true, driveTrashed: false });
     await expect(localApi.deleteAttachment(saved.id)).rejects.toThrow('pièce jointe introuvable');
+  });
+
+  test('pièces jointes : deux fichiers homonymes gardent leur contenu à la même milliseconde', async () => {
+    const [first, second] = await Promise.all([
+      localApi.createEntry({ title: 'Premier relevé' }),
+      localApi.createEntry({ title: 'Second relevé' }),
+    ]);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const [a, b] = await Promise.all([
+      localApi.upload(new File(['premier relevé'], 'releve.txt'), first.id),
+      localApi.upload(new File(['second relevé'], 'releve.txt'), second.id),
+    ]).finally(() => clock.mockRestore());
+
+    expect(a.stored).not.toBe(b.stored);
+    const files = await listPendingUploads();
+    expect(await files.find(({ stored }) => stored === a.stored)?.blob?.text()).toBe('premier relevé');
+    expect(await files.find(({ stored }) => stored === b.stored)?.blob?.text()).toBe('second relevé');
   });
 
   test('fichiers des projets : chaque pièce jointe porte son entrée et son projet', async () => {

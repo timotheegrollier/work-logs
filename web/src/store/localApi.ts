@@ -1749,7 +1749,7 @@ export const localApi: Api = {
     const { entries, attachments } = await tables();
     if (!(await entries.get(entryId))) fail('entry_id requis et valide');
     if (file.size > MAX_UPLOAD_BYTES) fail('fichier trop volumineux (100 Mo max)');
-    const stored = `${Date.now().toString(36)}_${file.name.replace(/[^\w.\-]+/g, '_')}`;
+    const stored = `${uid()}_${file.name.replace(/[^\w.\-]+/g, '_')}`;
     const row: AttachmentRow = {
       id: uid('at_'), filename: file.name, stored, mime: file.type || '',
       size: file.size, entry_id: entryId, created_at: nowISO(), blob: file,

@@ -4325,6 +4325,15 @@ restant joints mais marqués « non lu » avec une note. Sans clé, le PDF conti
 en extrait texte par le Worker : c’est le chemin le moins coûteux. Aucune dépendance, aucun
 nouveau destinataire : la compression est sur l’appareil, le flux va au même fournisseur.
 
+L’assistant peut proposer des tâches et des notes à partir des informations visibles dans
+les images. Les propositions reprennent par défaut les images lues dans le message en cours.
+Le modèle peut citer une image précédente par son numéro de partie, que WorkLogs vérifie.
+La conversation conserve le fichier d’origine et compresse une copie pour l’IA. **Appliquer**
+copie le fichier source dans les pièces jointes de la note créée ou de la note principale de
+la tâche. En cas d’échec de l’envoi, la proposition garde l’identifiant de l’entrée créée
+pour terminer les pièces jointes au nouvel essai. Les images des anciens messages déjà
+réduites restent disponibles dans leur format enregistré.
+
 **Validation.** `ai-stream.test.ts` (découpage, erreurs, flux coupé), `ai-suggest.test.ts`
 (requête `stream`, aperçu, repli JSON, refus du flux, suffixes), `ai-chat.test.ts` (aperçu, réparation unique,
 plafonds), `AiChat.test.tsx` (bulle live remplacée), `image-compress.test.ts`,

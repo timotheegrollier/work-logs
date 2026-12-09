@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { MAX_CHAT_ATTACHMENT_BYTES, MAX_CHAT_ATTACHMENT_TEXT, chatAttachmentBytes, createChatLink, readChatAttachment } from './ai-chat-attachments';
+import { describe, expect, it, vi } from 'vitest';
+import { MAX_CHAT_ATTACHMENT_BYTES, MAX_CHAT_ATTACHMENT_TEXT, chatAttachmentBytes, createChatLink, prepareChatImage, readChatAttachment } from './ai-chat-attachments';
+import * as imageCompression from './image-compress';
 import { pngImage, wordDocx } from './test/docx-fixture';
 import { excelWorkbook } from './test/xlsx-fixture';
 
@@ -43,6 +44,24 @@ describe('pièces jointes de l’assistant', () => {
     const image = await readChatAttachment(new File([png], 'capture'));
     expect(image).toMatchObject({ kind: 'image', file: { type: 'image/png' } });
     expect(new Uint8Array(await image.file!.arrayBuffer())).toEqual(png);
+  });
+
+  it('garde le fichier d’origine même si la version envoyée à l’IA est compressée', async () => {
+    const original = new Uint8Array(pngImage(2, 3));
+    const preview = new File(['aperçu'], 'capture.png', { type: 'image/webp' });
+    const compress = vi.spyOn(imageCompression, 'compressChatImage').mockResolvedValue(preview);
+    try {
+      const attachment = await readChatAttachment(new File([original], 'capture.png', { type: 'image/png' }));
+      if (attachment.kind !== 'image') throw new Error('Image non reconnue');
+      expect(compress).not.toHaveBeenCalled();
+      expect(await prepareChatImage(attachment)).toBe(preview);
+      expect(await prepareChatImage(attachment)).toBe(preview);
+      expect(compress).toHaveBeenCalledOnce();
+      expect(attachment.file.type).toBe('image/png');
+      expect(new Uint8Array(await attachment.file.arrayBuffer())).toEqual(original);
+    } finally {
+      compress.mockRestore();
+    }
   });
 
   it('conserve sans le lire un binaire, un PDF invalide et une image mal déclarée', async () => {

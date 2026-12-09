@@ -215,13 +215,25 @@ describe('routage fetch du service worker', () => {
     const inline = await preview.responses[0];
     assert.equal(inline.status, 200);
     assert.equal(inline.headers.get('content-type'), 'application/pdf');
-    assert.match(inline.headers.get('content-disposition'), /^inline; /);
-    assert.match(inline.headers.get('content-disposition'), /filename="devis é\.pdf"/);
+    assert.equal(inline.headers.get('content-disposition'), 'inline; filename="devis _.pdf"; filename*=UTF-8\'\'devis%20%C3%A9.pdf');
     assert.equal(await inline.text(), 'contenu');
 
     const download = getEvent('https://pwa.test/api/files/abc.pdf');
     offline.listeners.fetch(download);
     assert.match((await download.responses[0]).headers.get('content-disposition'), /^attachment; /);
+  });
+
+  test('joint un nom Unicode au téléchargement local sans altérer les octets', async () => {
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const file = { stored: 'photo.png', filename: 'Relevé 🐟 30 € (été).png', mime: 'image/png', blob: new Blob([bytes]) };
+    const env = loadSw({ fetchImpl: async () => new Response(null, { status: 404 }), files: [file] });
+    const download = getEvent('https://pwa.test/work-logs/api/files/photo.png');
+    env.listeners.fetch(download);
+    const response = await download.responses[0];
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-disposition'),
+      'attachment; filename="Relev_ _ 30 _ (_t_).png"; filename*=UTF-8\'\'Relev%C3%A9%20%F0%9F%90%9F%2030%20%E2%82%AC%20%28%C3%A9t%C3%A9%29.png');
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
   });
 });
 
