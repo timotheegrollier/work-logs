@@ -10,7 +10,7 @@ import { chatAttachmentBytes, MAX_CHAT_ATTACHMENT_BYTES, MAX_CHAT_ATTACHMENT_TEX
 import { applyChatSharedProcedure, prepareChatSharedProcedure, readChatShare, readChatSharedExcerpt, searchChatShare, type ChatShare, type ChatSharedProposal } from './ai-chat-shared';
 import { CHAT_REVIEW_PROMPT, readChatReview, type ChatReviewFinding } from './ai-chat-review';
 import { isLocalAiEndpoint } from './ai-device';
-import { AI_TIMEOUT_MS, AiCancelled, AiError, canUseAi, GEMINI_ENDPOINT, isAnonymousAi, isGroqTextAi, isLocalOnlyAi, localToday, postChatCompletions, REFERENCE_RULE, truncate, validDueDate, type AiMediaInput, type AiSettings } from './ai-suggest';
+import { AI_TIMEOUT_MS, AiCancelled, AiError, AiStreamInterrupted, canUseAi, GEMINI_ENDPOINT, isAnonymousAi, isGroqTextAi, isLocalOnlyAi, localToday, postChatCompletions, REFERENCE_RULE, truncate, validDueDate, type AiMediaInput, type AiSettings } from './ai-suggest';
 import { flushPendingSaves } from './autosave';
 import { toBase64 } from './docx-preview';
 import { api, ApiError, COLUMNS, convertChatPdf, dayLabel, isOverdue, plainText, PRIORITIES, priorityLabel, type AppState, type Category, type Entry, type EntryEditSnapshot, type EntrySummary, type Priority, type Project, type RichDocument, type SharedSearchResult, type Status, type Task, type TaskPlanningSnapshot } from './lib';
@@ -1645,14 +1645,25 @@ export async function askAssistant(settings: AiSettings, input: ChatInput): Prom
     const olderExcerpts = input.history.toReversed().flatMap(({ consultedLinks }) =>
       (consultedLinks ?? []).filter(({ url }) => olderUrls.delete(url)));
     const excerpts = [...context.consultedLinks, ...olderExcerpts];
-    const call = (system: string) => {
-      input.onPartial?.('');
-      return postChatCompletions(settings, 'l’assistant', system,
-        userPrompt(settings, input, context, attachmentSources, excerpts.length ? JSON.stringify(excerpts) : '', searched),
-        focused ? 1536 : 4096, CHAT_TIMEOUT_MS, {
-          effort: focused ? 'low' : 'medium', media, json: true, stream: true,
+    let streamInterrupted = false;
+    const call = async (system: string) => {
+      const prompt = userPrompt(settings, input, context, attachmentSources, excerpts.length ? JSON.stringify(excerpts) : '', searched);
+      const complete = (retry = false) => {
+        input.onPartial?.('');
+        return postChatCompletions(settings, 'l’assistant', system, prompt, focused ? 1536 : 4096, CHAT_TIMEOUT_MS, {
+          effort: focused ? 'low' : 'medium', media, json: true, stream: !streamInterrupted, only: retry,
           onDelta: (raw) => input.onPartial?.(streamReplyText(raw)),
         });
+      };
+      try {
+        return await complete();
+      } catch (cause) {
+        if (settings.signal?.aborted) throw new AiCancelled();
+        if (!(cause instanceof AiStreamInterrupted) || streamInterrupted) throw cause;
+        streamInterrupted = true;
+        progress('Reprise de la réponse sans aperçu…');
+        return complete(true);
+      }
     };
     // Un seul appel de secours, seulement pour un objet JSON commencé mais illisible :
     // une réponse en prose reste une réponse, elle n'a pas à être reformatée.

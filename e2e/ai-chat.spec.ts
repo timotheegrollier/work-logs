@@ -503,6 +503,56 @@ test('une conversation visible à la fois et les recherches continuent pendant l
   }
 });
 
+test('l’assistant relance un flux interrompu et propose une tâche à confirmer', async ({ page, request }) => {
+  const project = await post(request, '/api/projects', { name: 'Bassins' });
+  const title = 'Ajouter la facturation d’acompte';
+  const content = '## Étapes\n\n- [ ] Générer la facture d’acompte de 30 %.\n- [ ] Transmettre la facture au logiciel comptable.';
+  try {
+    await configure(page, '', '');
+    const streams: (boolean | undefined)[] = [];
+    await page.route('**/chat/completions', (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: completionHeaders });
+      const { stream, messages } = request.postDataJSON();
+      streams.push(stream);
+      if (streams.length === 1) {
+        const partial = { choices: [{ delta: { content: '{"reply":"Je prépare la tâche' } }] };
+        const error = { error: { message: 'La réponse IA s’est interrompue. Réessaie.' } };
+        return route.fulfill({
+          headers: completionHeaders,
+          contentType: 'text/event-stream',
+          body: `data: ${JSON.stringify(partial)}\n\ndata: ${JSON.stringify(error)}\n\ndata: [DONE]\n\n`,
+        });
+      }
+      const projectCode = messages[1].content.match(/^(P\d+)\. Bassins$/m)?.[1];
+      return fulfillCompletion(route, {
+        reply: 'La tâche est prête à créer.',
+        actions: [{ kind: 'create_task', title, content, project: projectCode ?? 'P0' }],
+      });
+    });
+    await page.goto('/');
+    await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
+    const field = messageField(page);
+    await field.fill('Crée une tâche dans le projet Bassins pour ajouter une facture d’acompte de 30 % et la transmettre au logiciel comptable.');
+    await field.press('Enter');
+
+    const chat = assistant(page);
+    await expect(chat.getByText('La tâche est prête à créer.', { exact: true })).toBeVisible();
+    await expect(chat.getByText('Je prépare la tâche', { exact: true })).toHaveCount(0);
+    expect(streams).toEqual([true, undefined]);
+    expect(await tasksOf(request, project.id)).toHaveLength(0);
+
+    await chat.getByRole('button', { name: /^Appliquer : Créer la tâche « Ajouter la facturation d’acompte »/ }).click();
+    await expect(chat.getByText('✓ Appliqué', { exact: true })).toBeVisible();
+    const tasks = await tasksOf(request, project.id);
+    expect(tasks).toEqual([expect.objectContaining({ title, project_id: project.id, status: 'todo' })]);
+    const note = await (await request.get(`/api/entries/${tasks[0].entry_id}`)).json();
+    expect(note.content_md).toBe(content);
+  } finally {
+    await cleanProject(page, request, project.id);
+  }
+});
+
 test('l’assistant crée un brouillon lié, le complète ensuite et ouvre le résultat appliqué', async ({ page, request }) => {
   const project = await post(request, '/api/projects', { name: 'Atelier contenu de tâche' });
   const title = 'Préparer la revue du classeur';

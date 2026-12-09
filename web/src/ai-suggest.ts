@@ -410,6 +410,13 @@ export function taskSuggestContext(
 
 export class AiError extends Error {}
 
+/** Coupure après le début du flux : la réponse partielle ne peut pas être validée. */
+export class AiStreamInterrupted extends AiError {
+  constructor(message = 'La réponse IA s’est interrompue. Réessaie.') {
+    super(message);
+  }
+}
+
 /** Plafond quotidien atteint sur cet appareil : aucune requête n'est partie. */
 export class AiBudgetError extends AiError {}
 
@@ -857,9 +864,13 @@ async function postReserved(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const stop = () => controller.abort();
   settings.signal?.addEventListener('abort', stop);
+  const countUsage = (total: unknown, content: unknown) => {
+    recordAiUsage(typeof total === 'number' && total > 0 ? total
+      : estimateTokens(instructions + user + (typeof content === 'string' ? content : '')) + mediaTokens, background);
+  };
   let res: Response;
   let body;
-  let emitted = false;
+  let partial = '';
   try {
     res = await fetch(request.url, {
       method: 'POST',
@@ -902,7 +913,7 @@ async function postReserved(
     const type = res.headers?.get('content-type') ?? '';
     if (res.ok && streaming && res.body && /text\/event-stream/i.test(type)) {
       const streamed = await readOpenAiStream(res.body, (content) => {
-        emitted = true;
+        partial = content;
         options.onDelta?.(content);
       });
       body = {
@@ -911,8 +922,10 @@ async function postReserved(
         error: streamed.error ? { message: streamed.error } : undefined,
         choices: [{ message: { role: 'assistant', content: streamed.content }, finish_reason: streamed.finish }],
       };
-      // Un flux interrompu ne se rejoue pas : l'aperçu est déjà affiché.
-      if (emitted && streamed.error) throw new AiError(streamed.error);
+      if (partial && streamed.error && streamed.finish !== 'content_filter') {
+        countUsage(streamed.usage?.total_tokens, partial);
+        throw new AiStreamInterrupted(streamed.error);
+      }
     } else {
       body = await res.json().catch((cause: unknown) => {
         if (controller.signal.aborted) throw cause;
@@ -921,11 +934,10 @@ async function postReserved(
     }
   } catch (cause) {
     if (cause instanceof AiError) throw cause;
-    // Abandon après envoi : le fournisseur a pu traiter la demande.
-    if (controller.signal.aborted) recordAiUsage(estimateTokens(instructions + user) + mediaTokens, background);
+    // Abandon après envoi ou coupure en cours de réponse : le fournisseur a traité la demande.
+    if (controller.signal.aborted || partial) countUsage(undefined, partial);
     if (settings.signal?.aborted) throw new AiCancelled();
-    // Le début est déjà visible : relancer un autre modèle mélangerait deux réponses.
-    if (emitted) throw new AiError('La réponse IA s’est interrompue. Réessaie.');
+    if (partial) throw new AiStreamInterrupted();
     // Délai dépassé ≠ hors ligne : le message « injoignable » accusait à tort la connexion.
     if (controller.signal.aborted) {
       const message = anonymous ? 'Le service IA WorkLogs n’a pas répondu dans le délai. Réessaie.' : OVERLOADED_MESSAGE;
@@ -962,8 +974,9 @@ async function postReserved(
   const choice = body?.choices?.[0];
   // Une génération interrompue peut contenir du texte partiel et une erreur dans un HTTP 200.
   const generationError = body?.error ?? choice?.error;
-  if (emitted && (generationError || choice?.finish_reason === 'error')) {
-    throw new AiError('La réponse IA s’est interrompue. Réessaie.');
+  if (partial && choice?.finish_reason === 'error') {
+    countUsage(body?.usage?.total_tokens, partial);
+    throw new AiStreamInterrupted();
   }
   if (anonymous && (generationError || choice?.finish_reason === 'error')) {
     if (Number(generationError?.code) === 429) {
@@ -988,7 +1001,7 @@ async function postReserved(
     : choice?.message?.content;
   const total = native ? body?.usageMetadata?.totalTokenCount : body?.usage?.total_tokens;
   const finish = native ? candidate?.finishReason : choice?.finish_reason;
-  recordAiUsage(typeof total === 'number' && total > 0 ? total : estimateTokens(instructions + user + (typeof content === 'string' ? content : '')) + mediaTokens, background);
+  countUsage(total, content);
   if ((anonymous || groq) && typeof body?.model === 'string') announceAiModel(body.model);
   // Avant le contenu vide : un blocage peut n'avoir aucun texte, et « réessaie » serait faux.
   if (finish === 'content_filter' || finish === 'SAFETY' || body?.promptFeedback?.blockReason) throw new AiTryNext('Réponse IA bloquée par le filtre du fournisseur : reformule ou retire le passage concerné.', false, true, true);

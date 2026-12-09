@@ -51,7 +51,7 @@ function mockState({ tasks = [], entries = [], projects = [], categories = [], b
   } as AppState));
 }
 
-interface AiCall { model: string; max_tokens: number; reasoning_effort?: string; messages: { role: string; content: string }[] }
+interface AiCall { model: string; max_tokens: number; reasoning_effort?: string; stream?: boolean; messages: { role: string; content: string }[] }
 const aiResponse = (content: string, status = 200) => ({ ok: status < 300, status, json: async () => ({ choices: [{ message: { content } }] }) }) as Response;
 
 /** Rejoue les réponses données au fournisseur simulé ; le reste de `fetch` (API réelle) passe. */
@@ -2439,6 +2439,26 @@ test('écarte les cases non lues ou invalides et protège une checklist modifié
 });
 
 describe('aperçu du flux', () => {
+  const interruptedStream = () => new Response(
+    'data: ' + json({ choices: [{ delta: { content: '{"reply":"Je prépare' } }] }) + '\n\n',
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  );
+
+  test('efface l’aperçu et retombe sur la recherche locale si la relance sans flux échoue', async () => {
+    mockState({ tasks: [task('t1', { title: 'Réparer la pompe' })] });
+    const calls = stubAi(interruptedStream(), aiResponse('', 503));
+    const onPartial = vi.fn();
+    const answer = await ask({ text: 'pompe', onPartial });
+    expect(calls.map(({ stream }) => stream)).toEqual([true, undefined]);
+    expect(calls[1].messages).toEqual(calls[0].messages);
+    expect(onPartial.mock.calls).toEqual([[''], ['Je prépare'], ['']]);
+    expect(readAiUsage().requests).toBe(1);
+    expect(answer).toMatchObject({
+      usedAi: false, proposals: [], notice: expect.stringContaining('Modèle IA surchargé'),
+      tasks: [expect.objectContaining({ id: 't1' })],
+    });
+  });
+
   test('n’extrait que la valeur de reply, même incomplète ou échappée', () => {
     expect(streamReplyText('{"reply":"Bon')).toBe('Bon');
     expect(streamReplyText('{"reply":"Bonjour","actions":[]}')).toBe('Bonjour');

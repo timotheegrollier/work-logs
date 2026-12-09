@@ -4291,10 +4291,12 @@ en SSE par `web/src/ai-stream.ts`, le Worker recopie le flux Groq/Gemini et Gemm
 seul événement suivi de `[DONE]`. Si un fournisseur ignore `stream` et rend du JSON, le même
 chemin le lit sans changer le contrat.
 
-**Pas de bascule après le premier morceau.** Une erreur avant les en-têtes laisse la chaîne
-habituelle essayer le modèle suivant. Après le premier morceau, relancer un autre modèle
-mélangerait deux réponses dans la même bulle : le flux se termine par une erreur SSE et
-l’app affiche un message. Un `[DONE]` reçu arrête la lecture sans attendre la fermeture de la
+**Reprise après interruption du flux.** Une erreur avant les en-têtes laisse la chaîne
+habituelle essayer le modèle suivant. Si le flux se coupe après le début de la réponse,
+l’assistant compte cet appel, efface l’aperçu et relance une fois auprès du même service en
+demandant une réponse complète. Le repli local prend le relais si la relance échoue. Les
+propositions reçues attendent toujours le clic **Appliquer**.
+Un `[DONE]` reçu arrête la lecture sans attendre la fermeture de la
 connexion, dans l’app comme dans le Worker ; côté Worker, une connexion qui se ferme sans
 `finish_reason` ni `[DONE]` devient une erreur SSE plutôt qu’un `[DONE]` ajouté, qui ferait
 passer une coupure pour une réponse complète. Le budget du Worker (38 s) reste sous les 45 s
