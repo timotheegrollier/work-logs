@@ -107,9 +107,22 @@ test('recherche et remplacement : casse, navigation, annulation et sauvegarde du
   await search.getByRole('button', { name: 'Tout remplacer' }).click();
   await expect(content).toHaveText('<b>$&</b> <b>$&</b> <b>$&</b> 😀');
   await expect(content.locator('b')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Annuler', exact: true }).click();
+  const replacement = search.getByLabel('Remplacer par');
+  // Rejoue l'ordre de la course : le prochain champ prend le focus avant le frame de l'annulation.
+  await replacement.evaluate(input => {
+    const undo = input.closest('fieldset')?.querySelector<HTMLButtonElement>('[aria-label="Annuler"]');
+    if (!undo) throw new Error('Bouton Annuler introuvable');
+    const callbacks: FrameRequestCallback[] = [];
+    const requestFrame = window.requestAnimationFrame;
+    input.focus();
+    window.requestAnimationFrame = callback => callbacks.push(callback);
+    try { undo.click(); } finally { window.requestAnimationFrame = requestFrame; }
+    input.focus();
+    for (const callback of callbacks) callback(performance.now());
+  });
   await expect(content).toHaveText('Bonjour bonjour BONJOUR 😀');
-  await search.getByLabel('Remplacer par').fill('Salut');
+  expect(await replacement.evaluate(input => input === document.activeElement)).toBe(true);
+  await replacement.fill('Salut');
   await search.getByRole('button', { name: 'Remplacer', exact: true }).click();
   await expect(content).toHaveText('Salut bonjour BONJOUR 😀');
   await search.getByRole('button', { name: 'Fermer la recherche' }).click();

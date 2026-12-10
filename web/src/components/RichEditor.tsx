@@ -50,6 +50,11 @@ export function RichEditor({ content, entryId, onChange, googleLinked = false, d
       disabled={disabled} className={active ? 'is-on' : ''}
       onMouseDown={event => event.preventDefault()} onClick={run}>{face}</button>
   );
+  const moveHistory = (operation: 'undo' | 'redo') => {
+    // Rendre le focus maintenant pour laisser l’utilisateur passer au champ suivant.
+    editor.view.focus();
+    editor.chain()[operation]().scrollIntoView().run();
+  };
   const applyLink = () => {
     if (!href.trim()) { editor.chain().focus().extendMarkRange('link').unsetLink().run(); setLinkOpen(false); return; }
     if (!/^(https?:\/\/|mailto:)/i.test(href.trim()) || /[\x00-\x20\x7f]/.test(href.trim())) { setError('Utilise un lien http, https ou mailto sans espace.'); return; }
@@ -92,8 +97,8 @@ export function RichEditor({ content, entryId, onChange, googleLinked = false, d
     {!readOnly && <fieldset className="rich-controls" disabled={disabled}>
     <div className="rich-toolbar no-print" role="toolbar" aria-label="Mise en forme du document">
       <div className="rich-tools" role="group" aria-label="Historique et navigation">
-        {action('Annuler', () => { editor.chain().focus().undo().run(); }, false, !editor.can().undo(), '↶')}
-        {action('Rétablir', () => { editor.chain().focus().redo().run(); }, false, !editor.can().redo(), '↷')}
+        {action('Annuler', () => moveHistory('undo'), false, !editor.can().undo(), '↶')}
+        {action('Rétablir', () => moveHistory('redo'), false, !editor.can().redo(), '↷')}
         {action('Rechercher et remplacer', () => { setSearchOpen(!searchOpen); }, searchOpen, false, 'Rechercher')}
         {action('Plan du document', () => setOutline(!outline), outline, false, 'Plan')}
       </div>

@@ -8,6 +8,8 @@
 - Les tâches suggérées conservent leurs étapes en cases à cocher après validation. Les
   conseils sur les tâches, les bilans, les suivis et les procédures indiquent dans quel
   ordre avancer et comment vérifier le résultat quand le contexte le permet.
+- **Annuler** et **Rétablir** rendent immédiatement le focus à l’éditeur riche. Le champ
+  **Remplacer par** garde le focus quand l’utilisateur l’atteint juste après l’annulation.
 - `./scripts/check.sh` passe avec **2 468 tests**, dont un échec attendu. La recette couvre
   le passage d’une capture de la page Devis au prompt copié et la conservation des étapes
   dans la note de tâche.
@@ -3256,12 +3258,16 @@ secrets Cloudflare ci-dessus existent. « PWA Cloudflare » (concurrency `pwa-cl
 
 ## Ce qui reste à faire
 
-0. **Deux courses encore non élucidées dans les recettes e2e** — sorties le 15/09, aucune
-   reproductible en local, toutes vues sous contention CPU sur agent CI :
-   | Recette | Symptôme observé |
-   |---|---|
-   | `e2e/rich-document.spec.ts`, test « recherche et remplacement… » | « Remplacer » s'applique **deux fois**, avec l'ancienne puis la nouvelle valeur (`<b>$&</b> Salut BONJOUR` au lieu de `Salut bonjour BONJOUR`) |
-   | `desktop/e2e/desktop.spec.ts`, test « document riche… » | le titre relu vaut `"Sans titrere"` au lieu de `"Sans titre"` |
+0. **Une course encore ouverte dans la recette desktop.** Dans le test « document riche… »
+   de `desktop/e2e/desktop.spec.ts`, le titre relu valait `"Sans titrere"` au lieu de
+   `"Sans titre"` sous contention CPU le 15/09.
+
+   **Recherche et remplacement corrigés le 10/12.** Après **Annuler**, le focus différé de
+   Tiptap reprenait la main sur le champ **Remplacer par** pendant la saisie de « Salut ».
+   Le texte arrivait dans l’éditeur et le clic suivant appliquait l’ancienne valeur du champ.
+   La recette capture et rejoue ce frame. **Annuler** et **Rétablir** rendent le focus
+   immédiatement avec `editor.view.focus()`, puis défilent vers la sélection restaurée.
+   [Trace du parcours navigateur](https://github.com/timotheegrollier/work-logs/actions/runs/48574514257)
 
    **Course du plan corrigée le 16/09.** Le run `35106209108` conservait déjà les deux
    textes fusionnés avant le rechargement. Tiptap `focus()` programme un callback dans
@@ -3285,10 +3291,9 @@ secrets Cloudflare ci-dessus existent. « PWA Cloudflare » (concurrency `pwa-cl
    qu'un humain ne produit pas. C'est pourquoi la v0.12.0 a été publiée malgré elles.
    **Ce n'est pas une preuve qu'elles sont inatteignables à la main.**
 
-   Piste pour le lot dédié : instrumenter plutôt que deviner — journaliser chaque appel à
-   `replaceMatches` (valeur + horodatage) et chaque `update({title})` dans une build de
-   recette, puis boucler la suite sous contention jusqu'à capture. Les traces des runs CI
-   en échec sont téléchargeables 14 jours (`gh run download <id> -n test-reports`).
+   Pour le symptôme du titre, instrumenter chaque `update({title})` et son horodatage dans
+   une build de recette sous contention. Les traces des runs CI en échec restent disponibles
+   14 jours (`gh run download <id> -n test-reports`).
 
 1. Étendre la conversion Google pour les tableaux, images, retraits personnalisés,
    commentaires et suggestions, avec tests de conservation. Ne jamais retirer les
