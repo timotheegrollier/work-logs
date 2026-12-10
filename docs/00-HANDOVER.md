@@ -1,5 +1,17 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Marches à suivre et prompts pour agent — 2026-12-10, v0.106.0
+
+- L’assistant déduit le résultat recherché à partir de la demande, des échanges et des
+  éléments visibles sur les captures jointes. Pour une modification logicielle, **Prompt
+  pour ton agent** donne des instructions autonomes à copier et à préciser dans le même fil.
+- Les tâches suggérées conservent leurs étapes en cases à cocher après validation. Les
+  conseils sur les tâches, les bilans, les suivis et les procédures indiquent dans quel
+  ordre avancer et comment vérifier le résultat quand le contexte le permet.
+- `./scripts/check.sh` passe avec **2 468 tests**, dont un échec attendu. La recette couvre
+  le passage d’une capture de la page Devis au prompt copié et la conservation des étapes
+  dans la note de tâche.
+
 ## Images sources des tâches et notes de l’assistant — 2026-12-09, v0.105.0
 
 - WorkLogs ou Gemini lisent jusqu’à deux images par message. Les brouillons affichent les
