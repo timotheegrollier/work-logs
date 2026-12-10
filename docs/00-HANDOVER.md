@@ -1,5 +1,27 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Compléter lit le contexte et les images de la note — 2026-12-10, v0.107.0
+
+- **✨ IA › Compléter** (toute note, décision §106 révisant §42) envoie désormais, en plus
+  du titre et du texte déjà écrit, les documents de contexte fournis — documents liés à la
+  tâche en tête, décochables dans « Contexte utilisé par l’IA » — comme sources de faits :
+  la note ouverte prime en cas de contradiction. Le profil et les repères du projet restent
+  du seul vocabulaire ; les tâches voisines restent exclues.
+- Jusqu’à **deux images jointes** de l’entrée sont transmises et lues (préparées comme
+  celles de l’assistant, §105) quand le modèle choisi lit le binaire (`aiSupportsMedia`) ;
+  avec un modèle texte seul, seuls les noms des pièces partent, comme avant. Sur la note
+  d’une tâche, la tâche et son statut sont nommés dans la demande.
+- Quand la note prépare un travail, la proposition ajoute le résultat attendu, les étapes
+  exactes en cases « - [ ] » (sans répéter une étape déjà présente) et une vérification ;
+  pour une modification de logiciel ou d’écran, un bloc « ## Prompt pour agent de code »
+  autonome et copiable. Une note qui raconte un fait passé reste un récit. Rien n’est
+  écrit avant **Appliquer la note**.
+- `./scripts/check.sh` passe avec **2 471 tests**, dont un échec attendu (405 API ·
+  1 726 front · 52 desktop · 61 scripts · 45 Worker · 11 relais · 149 navigateur ·
+  22 Electron). Tests : consigne et transmission/filtrage des images dans
+  `ai-suggest.test.ts`, note de tâche avec capture et document lié dans
+  `App.writing.test.tsx`.
+
 ## Marches à suivre et prompts pour agent — 2026-12-10, v0.106.0
 
 - L’assistant déduit le résultat recherché à partir de la demande, des échanges et des
