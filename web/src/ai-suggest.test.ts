@@ -1153,8 +1153,10 @@ describe('note complétée', () => {
     expect(prompt.user).toContain('Tâches liées : Contrôler le joint');
     expect(prompt.user).toContain('PN désigne la pression nominale.');
     expect(prompt.user).toContain('Employer le vocabulaire technique du réseau.');
-    expect(prompt.system).toContain('Le titre et le texte de la note sont les seules sources de faits');
-    expect(prompt.system).toContain('aucun fait, nom de personne, action, résultat, date ou valeur provenant de ce contexte');
+    expect(prompt.system).toContain('Les faits peuvent venir du titre et du texte de la note');
+    expect(prompt.system).toContain('aucun fait, nom de personne, action, résultat, date ou valeur provenant d’eux');
+    expect(prompt.system).toContain('Si un document fourni contredit la note, la note prime');
+    expect(prompt.system).toContain('## Prompt pour agent de code');
     expect(prompt.system).not.toContain('absents du texte et du contexte');
   });
 
@@ -1174,8 +1176,11 @@ describe('note complétée', () => {
     expect(prompt.system).toMatch(/Garde toutes les informations déjà écrites \(.*cases cochées ou non\).*sans jamais rien retirer/);
     expect(prompt.system).toContain('un passage distinct de cette note atteste explicitement que l’action correspondante a été accomplie, rouverte ou reste à faire');
     expect(prompt.system).toContain('Une action seulement prévue reste à faire');
+    expect(prompt.system).toContain('## Étapes');
+    expect(prompt.system).toContain('sans jamais répéter une étape déjà présente, cochée ou non');
+    expect(prompt.system).toContain('une note qui raconte un fait passé reste un récit');
     expect(prompt.system).toMatch(/N'invente ni fait, ni résultat, ni valeur chiffrée, ni date, ni nom propre .* écris « à préciser » à la place/);
-    expect(prompt.system).toMatch(/Avec un titre seul, propose le plan de la note/);
+    expect(prompt.system).toMatch(/Avec un titre seul, sans document fourni ni image transmise, propose le plan de la note/);
     expect(prompt.system).toMatch(/sans titre de premier niveau, sans introduction ni explication/);
     expect(buildCompleteNotePrompt('Vidange').user).toBe('Note : Vidange\nDéjà écrit : rien pour l’instant.');
   });
@@ -1192,6 +1197,43 @@ describe('note complétée', () => {
     // Un `# …` déjà en tête de la note est son contenu, pas un titre en doublon : il reste.
     vi.stubGlobal('fetch', vi.fn(async () => aiResponse('# Contexte\n\nLa pompe s’est arrêtée.')));
     await expect(completeNote(settings, 'Panne', { context: { text: '# Contexte\n\n- pompe arrêtée' } })).resolves.toBe('# Contexte\n\nLa pompe s’est arrêtée.');
+  });
+
+  test('note de tâche : la tâche, le document lié et la capture transmise deviennent des sources des étapes', () => {
+    const prompt = buildCompleteNotePrompt('Modifier la page devis', {
+      task: { title: 'Modifier la page devis : séparer les devis et alléger le collapse', status: 'À faire' },
+      attachments: ['devis.png', 'notes.txt'],
+      images: ['devis.png'],
+      sources: [{ id: 'doc_devis', kind: 'note', title: 'Page devis — éléments visibles', text: 'Le volet repliable regroupe les actions principales.' }],
+      text: 'Séparer les devis et alléger le collapse.',
+    });
+    expect(prompt.user).toContain('Tâche : « Modifier la page devis : séparer les devis et alléger le collapse » (À faire)');
+    expect(prompt.user).toContain('Images jointes transmises à lire : devis.png');
+    expect(prompt.user).toContain('Le volet repliable regroupe les actions principales.');
+    expect(prompt.system).toContain('Lis les images de « Images jointes transmises à lire »');
+    expect(prompt.system).toContain('signale les passages illisibles');
+    expect(prompt.system).toContain('demande à l’agent de repérer le code concerné dans le dépôt');
+  });
+
+  test('les images partent au modèle qui les lit, et restent des noms chez Groq texte', async () => {
+    const media = [{ name: 'devis.png', mimeType: 'image/png', data: 'UE5H' }];
+    const fetch = vi.fn(async () => aiResponse('## Étapes\n\n- [ ] Séparer les devis'));
+    vi.stubGlobal('fetch', fetch);
+    await expect(completeNote(settings, 'Page devis', { context: { text: 'Séparer les devis', attachments: ['devis.png'] }, media })).resolves.toContain('Séparer les devis');
+    const sent = JSON.parse((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(sent.messages[0].content).toContain('Lis les images de « Images jointes transmises à lire »');
+    expect(sent.messages[1].content).toEqual([
+      { type: 'text', text: expect.stringContaining('Images jointes transmises à lire : devis.png') },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,UE5H' } },
+    ]);
+    const groqFetch = vi.fn(async () => aiResponse('Note rédigée.'));
+    vi.stubGlobal('fetch', groqFetch);
+    await completeNote({ ...settings, endpoint: GROQ_AI_ENDPOINT, model: GROQ_DEFAULT_MODEL }, 'Page devis', { context: { text: 'Séparer les devis', attachments: ['devis.png'] }, media });
+    const groqSent = JSON.parse((groqFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(typeof groqSent.messages[1].content).toBe('string');
+    expect(groqSent.messages[1].content).toContain('Pièces jointes : devis.png');
+    expect(groqSent.messages[1].content).not.toContain('Images jointes transmises');
+    expect(groqSent.messages[0].content).not.toContain('Lis les images de');
   });
 
   describe('fusion d\'entrées', () => {

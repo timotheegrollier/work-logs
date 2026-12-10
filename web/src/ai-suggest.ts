@@ -59,6 +59,17 @@ export function isLocalOnlyAi(settings: Pick<AiSettings, 'endpoint'>): boolean {
   return isBrowserAi(settings);
 }
 
+/**
+ * Le modèle choisi lit-il les images envoyées en pièces jointes ? Même règle
+ * que l'assistant (§105) : ni modèle du navigateur ni Groq texte, et un
+ * parcours qui transmet du binaire — gratuit intégré, clé fournisseur ou
+ * endpoint local. Sans cela, l'image n'est pas lue et seuls son nom part.
+ */
+export function aiSupportsMedia(settings: AiSettings): boolean {
+  return !isLocalOnlyAi(settings) && !isGroqTextAi(settings)
+    && (isAnonymousAi(settings) || Boolean(settings.key.trim()) || isLocalAiEndpoint(settings.endpoint));
+}
+
 export function isGoogleAiEndpoint(endpoint: string): boolean {
   try { return new URL(endpoint.trim()).hostname === 'generativelanguage.googleapis.com'; }
   catch { return false; }
@@ -1220,6 +1231,10 @@ export interface NoteContext extends AiWorkContext {
   attachments?: string[];
   /** Titres des tâches liées à la note. */
   linkedTasks?: string[];
+  /** Tâche dont cette entrée est la note principale, quand elle en est une. */
+  task?: { title: string; status?: string };
+  /** Noms, dans l'ordre d'envoi, des images réellement transmises au modèle. */
+  images?: string[];
   /** Note déjà écrite, en Markdown : gardée et développée, jamais effacée. */
   text?: string;
 }
@@ -1239,15 +1254,19 @@ export function buildCompleteNotePrompt(title: string, context: NoteContext = {}
   if (linkedTasks.length > 0) sections.push(`Tâches liées : ${linkedTasks.join(', ')}`);
   const attachments = compactTitles(context.attachments ?? []);
   if (attachments.length > 0) sections.push(`Pièces jointes : ${attachments.join(', ')}`);
+  const images = compactTitles(context.images ?? []);
+  if (images.length > 0) sections.push(`Images jointes transmises à lire : ${images.join(', ')}`);
+  if (context.task?.title.trim()) sections.push(`Tâche : « ${truncate(context.task.title.trim(), MAX_TITLE_LENGTH)} »${context.task.status?.trim() ? ` (${context.task.status.trim()})` : ''}`);
   sections.push(context.text?.trim() ? `Déjà écrit :\n${context.text.trim()}` : 'Déjà écrit : rien pour l’instant.');
   return {
     system: `Tu aides l'utilisateur à rédiger une note de son journal de travail personnel dans WorkLogs : ce qu'il a fait, constaté ou prévu, qu'il relira plus tard.
 ${REFERENCE_RULE}
 Rédige la note complète, en Markdown et en français, à partir de son titre et de ce qui est déjà écrit — souvent quelques points clés : développe chaque point en phrases courtes et claires ; ajoute des intertitres « ## » seulement si la note en a besoin ; liste les actions restantes en cases « - [ ] » seulement si le texte les mentionne. Reprends la forme déjà écrite (titres, puces, numéros, cases « - [ ] ») : complète une liste en y ajoutant des lignes du même format, jamais en la remplaçant par un paragraphe ou par un autre type de liste.
-Si la note prépare un travail, clarifie le résultat attendu et ordonne les gestes déjà envisagés. Ajoute un critère de vérification s’il découle du titre ou du texte et présente-le comme un résultat à vérifier.
+Si la note prépare un travail — a fortiori quand elle est la note d’une tâche — déduis le résultat attendu de tous les éléments disponibles (titre, texte, tâche, documents fournis, images transmises) : présente-le brièvement sous « ## Résultat attendu » seulement s’il ressort, puis donne les étapes exactes à réaliser dans l’ordre — en cases « - [ ] » sous « ## Étapes » si le texte n’a pas déjà sa propre liste, sinon dans cette liste même — sans jamais répéter une étape déjà présente, cochée ou non. Ajoute « ## Vérification » avec une ou deux vérifications observables seulement si elles découlent des éléments disponibles. Si la note décrit une modification de logiciel, d’écran ou d’interface, ajoute ensuite « ## Prompt pour agent de code » : un bloc de code contenant un prompt autonome de moins de 4 000 caractères, prêt à copier — objectif, repères vérifiés (libellés visibles des captures, cités par leur nom), périmètre, marche à suivre et critères de réussite vérifiables ; demande à l’agent de repérer le code concerné dans le dépôt, préserve les comportements que la demande ne change pas et présente les inconnues comme des points à vérifier, sans inventer ni route, ni pile technique, ni seuil. N’ajoute ces sections que si la note prépare réellement un travail ou une modification : une note qui raconte un fait passé reste un récit.
 Garde toutes les informations déjà écrites (valeurs, commandes, chemins, liens, images, blocs de code, cases cochées ou non) : commandes et valeurs à l'identique, sans jamais rien retirer. Ne change jamais le sens. Garde l’état de chaque case sauf si un passage distinct de cette note atteste explicitement que l’action correspondante a été accomplie, rouverte ou reste à faire. Une action seulement prévue reste à faire.
-Le titre et le texte de la note sont les seules sources de faits. Le profil, les repères du projet, les documents de référence, les tâches liées et les noms des pièces jointes servent uniquement à comprendre le vocabulaire et à respecter les contraintes de rédaction : n’ajoute à la note aucun fait, nom de personne, action, résultat, date ou valeur provenant de ce contexte.
-N'invente ni fait, ni résultat, ni valeur chiffrée, ni date, ni nom propre absents du titre et du texte de la note : écris « à préciser » à la place. Avec un titre seul, propose le plan de la note, avec « à préciser » là où ses informations sont nécessaires.
+Les faits peuvent venir du titre et du texte de la note — la source principale, dont tout est gardé —, des documents fournis en contexte et des images transmises avec cette demande. Le profil et les repères du projet servent uniquement à comprendre le vocabulaire et à respecter les contraintes de rédaction : n’ajoute à la note aucun fait, nom de personne, action, résultat, date ou valeur provenant d’eux. Si un document fourni contredit la note, la note prime : présente l’écart comme un point à vérifier plutôt que de trancher.${images.length > 0 ? `
+Lis les images de « Images jointes transmises à lire » : appuie-toi sur leurs libellés et éléments visibles pertinents, cite les libellés utiles, et signale les passages illisibles (« à préciser ») plutôt que de les deviner. Une capture ne prouve ni la pile technique ni le code qui produit l’écran.` : ''}
+N'invente ni fait, ni résultat, ni valeur chiffrée, ni date, ni nom propre absents du titre, du texte, des documents fournis et des images transmises : écris « à préciser » à la place. Avec un titre seul, sans document fourni ni image transmise, propose le plan de la note, avec « à préciser » là où ses informations sont nécessaires.
 Réponds uniquement avec la note, sans titre de premier niveau, sans introduction ni explication.`,
     user: sections.join('\n'),
   };
@@ -1255,13 +1274,15 @@ Réponds uniquement avec la note, sans titre de premier niveau, sans introductio
 
 /**
  * Note complétée : un clic = un appel avec le titre, les repères et références du
- * projet, les tâches liées, les noms des pièces jointes et ce qui est déjà écrit. Comme la
- * procédure, la proposition revient en Markdown, à relire avant application.
+ * projet, les tâches liées, sa tâche éventuelle, les noms des pièces jointes,
+ * les images jointes transmises quand le modèle choisi les lit, et ce qui est
+ * déjà écrit. Comme la procédure, la proposition revient en Markdown, à relire
+ * avant application.
  */
 export async function completeNote(
   settings: AiSettings,
   title: string,
-  options: { context?: NoteContext; refinement?: AiRefinement; timeoutMs?: number } = {}
+  options: { context?: NoteContext; refinement?: AiRefinement; timeoutMs?: number; media?: readonly AiMediaInput[] } = {}
 ): Promise<string> {
   const text = options.context?.text?.trim() ?? '';
   const named = title.trim() && !/^sans titre$/i.test(title.trim());
@@ -1269,9 +1290,12 @@ export async function completeNote(
   if (text.length > MAX_PROOFREAD_CHARS) {
     throw new AiError(`Note trop longue pour être complétée (${text.length} caractères, ${MAX_PROOFREAD_CHARS} maximum).`);
   }
-  const prompt = refinePrompt(buildCompleteNotePrompt(title, options.context, settings.profile), options.refinement, text);
+  // Une image que le modèle ne lit pas ne part pas : seuls son nom et la
+  // consigne habituelle l'accompagnent, jamais une promesse de lecture.
+  const media = aiSupportsMedia(settings) ? (options.media ?? []).filter(({ mimeType }) => mimeType !== 'application/pdf') : [];
+  const prompt = refinePrompt(buildCompleteNotePrompt(title, { ...options.context, images: media.map(({ name }) => name) }, settings.profile), options.refinement, text);
   return documentBody(await postChatCompletions(settings, 'la complétion de la note', prompt.system, prompt.user,
-    DOCUMENT_MAX_TOKENS, options.timeoutMs ?? answerMs(text.length), { effort: 'low' }), text);
+    DOCUMENT_MAX_TOKENS, options.timeoutMs ?? answerMs(text.length), { effort: 'low', ...(media.length > 0 && { media }) }), text);
 }
 
 /** Entrée à fusionner : seuls son titre, sa date et son texte partent chez le fournisseur IA. */

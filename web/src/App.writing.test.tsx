@@ -819,7 +819,7 @@ describe('écrire une entrée', () => {
     expect(messages[1].content).not.toMatch(/gabin/i);
     expect(messages[1].content).toContain('Tâches liées : Contrôler le joint');
     expect(messages[1].content).toContain('Déjà écrit :\nLa vanne fuit au raccord.');
-    expect(messages[0].content).toContain('Le titre et le texte de la note sont les seules sources de faits');
+    expect(messages[0].content).toContain('Les faits peuvent venir du titre et du texte de la note');
     fireEvent.click(screen.getByText('Contexte utilisé par l’IA'));
     const context = document.querySelector<HTMLElement>('.ai-context-details')!;
     expect(context).not.toHaveTextContent(/gabin/i);
@@ -830,6 +830,45 @@ describe('écrire une entrée', () => {
     expect(refined[1].content).toContain('Consigne d’affinement de l’utilisateur :\nPlus court');
     await waitFor(() => expect(proposal).toHaveAttribute('aria-busy', 'false'));
     expect(row(api.db, "SELECT content_md FROM entries WHERE id='en_vanne'").content_md).toBe('La vanne fuit au raccord.');
+  });
+
+  test('note de tâche : « Compléter » transmet la capture jointe et le document lié, puis applique étapes et prompt', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('worklogs-ai-key', 'cle-test');
+    mockAiSuggest('## Étapes\n\n- [ ] Séparer les devis par statut\n- [ ] Alléger le volet repliable\n\n## Prompt pour agent de code\n\n```\nRetrouve la page Devis dans le dépôt. Sépare les devis, allège le volet repliable, vérifie la navigation au clavier.\n```');
+    seedData(api.db, {
+      projects: [{ id: 'p_devis', name: 'Studio' }],
+      entries: [
+        { id: 'en_devis', title: 'Modifier la page devis', project_id: 'p_devis', content_md: 'Séparer les devis et alléger le collapse.' },
+        { id: 'en_doc', title: 'Page devis — éléments visibles', project_id: 'p_devis', content_md: 'Le volet repliable regroupe les actions principales.' },
+      ],
+      tasks: [{ id: 'tk_devis', title: 'Modifier la page devis : séparer les devis et alléger le collapse', project_id: 'p_devis' }],
+    });
+    const now = new Date().toISOString();
+    api.db.prepare('INSERT INTO task_entries (task_id,entry_id,created_at) VALUES (?,?,?)').run('tk_devis', 'en_devis', now);
+    api.db.prepare('INSERT INTO task_entries (task_id,entry_id,created_at) VALUES (?,?,?)').run('tk_devis', 'en_doc', now);
+    api.db.prepare('UPDATE tasks SET entry_id=? WHERE id=?').run('en_devis', 'tk_devis');
+    api.db.prepare("UPDATE entries SET updated_at='2026-12-10T16:00:00.000Z' WHERE id='en_devis'");
+    // PNG minimal valide (signature + IHDR 1×1) : assez pour être reconnu comme image.
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1]);
+    const upload = await api.upload('devis.png', png, { entry_id: 'en_devis' });
+    api.db.prepare('UPDATE attachments SET mime=? WHERE id=?').run('image/png', upload.body.id);
+    render(<App />);
+
+    fireEvent.click(await within(board()).findByRole('button', { name: 'Modifier la page devis : séparer les devis et alléger le collapse' }));
+    await waitFor(() => expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue('Modifier la page devis'));
+    fireEvent.click(await aiAction('Compléter'));
+    const proposal = await screen.findByRole('region', { name: 'Note proposée' });
+    expect(within(proposal).getByText('Séparer les devis par statut')).toBeInTheDocument();
+    const messages = (aiBodies.at(-1) as { messages: { role: string; content: unknown }[] }).messages;
+    const content = messages[1].content as [{ type: string; text: string }, { type: string; image_url: { url: string } }];
+    expect(content[0].text).toContain('Tâche : « Modifier la page devis : séparer les devis et alléger le collapse » (À faire)');
+    expect(content[0].text).toContain('Images jointes transmises à lire : devis.png');
+    expect(content[0].text).toContain('Le volet repliable regroupe les actions principales.');
+    expect(content[1]).toEqual({ type: 'image_url', image_url: { url: expect.stringContaining('data:image/png;base64,') } });
+    await user.click(within(proposal).getByRole('button', { name: 'Appliquer la note' }));
+    await waitFor(() => expect(row(api.db, 'SELECT content_md FROM entries WHERE id=?', 'en_devis').content_md).toContain('## Prompt pour agent de code'));
+    expect(row(api.db, 'SELECT content_md FROM entries WHERE id=?', 'en_devis').content_md).toContain('Retrouve la page Devis dans le dépôt.');
   });
 
   test('note riche locale : « Compléter » part en Markdown, la note appliquée s’enregistre dans le document', async () => {

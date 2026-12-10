@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { api, COLUMNS, PRIORITIES, dayLabel, formatSize, googleHelpUrl, isFollowed, subtasksMd, type Attachment, type Category, type Entry, type EntrySummary, type Project, type Priority, type RichDocument, type Status, type Task, type TaskMetadata } from '../lib';
-import { AiCancelled, aiUnavailableMessage, canUseAi, completeNote, draftProcedure, noteCompletionContext, parseChecklist, proofreadEntry, readAiSettings, suggestEntryTasks, suggestProcedure, suggestSubtasks, type AiWorkContext, type DraftedProcedure, type ExtractedAction } from '../ai-suggest';
+import { AiCancelled, aiSupportsMedia, aiUnavailableMessage, canUseAi, completeNote, draftProcedure, noteCompletionContext, parseChecklist, proofreadEntry, readAiSettings, suggestEntryTasks, suggestProcedure, suggestSubtasks, type AiMediaInput, type AiSettings, type AiWorkContext, type DraftedProcedure, type ExtractedAction } from '../ai-suggest';
 import { loadAiContext, selectedAiContext } from '../ai-context';
+import { prepareChatImage, readChatAttachment } from '../ai-chat-attachments';
+import { toBase64 } from '../docx-preview';
 import { checklistProgress, insertCodeFence, renderAiProposal, renderMarkdown, toggleChecklistItem } from '../markdown';
 import { markdownToRich, richToMarkdown } from '../rich-markdown';
-import { deleteAttachmentQuestion, downloadAttachment } from '../attachment-download';
+import { deleteAttachmentQuestion, downloadAttachment, readAttachmentBlob } from '../attachment-download';
 import { Autosave } from '../autosave';
 import { DocumentTabs } from './DocumentTabs';
 import { projectSharedDirs } from '../shared-links';
@@ -550,6 +552,27 @@ export function EntryEditor({
   const [aiBusy, setAiBusy] = useState<AiMode | null>(null);
   const [aiProposal, setAiProposal] = useState<{ mode: AiMode; snapshot: string; projectId: string; version: number; source: string; title: string; fixed: string } | null>(null);
   const aiProposalHtml = useMemo(() => (aiProposal ? renderAiProposal(aiProposal.fixed, aiProposal.source) : ''), [aiProposal]);
+  // Images jointes lues par « Compléter » : au plus deux, préparées comme
+  // celles de l'assistant (§105), et seulement si le modèle choisi les lit.
+  // Une pièce illisible ou non reconnue est sautée : son nom part quand même.
+  const entryImageMedia = async (settings: AiSettings): Promise<AiMediaInput[]> => {
+    if (!aiSupportsMedia(settings)) return [];
+    const media: AiMediaInput[] = [];
+    for (const file of attachments) {
+      if (media.length >= 2 || settings.signal?.aborted) break;
+      if (!file.mime.startsWith('image/') && !/\.(png|jpe?g|webp)$/i.test(file.filename)) continue;
+      try {
+        const blob = await readAttachmentBlob(file);
+        const chat = await readChatAttachment(new File([blob], file.filename, { type: file.mime || blob.type }));
+        if (chat.kind !== 'image') continue;
+        const prepared = await prepareChatImage(chat);
+        media.push({ name: file.filename, mimeType: prepared.type || chat.file.type, data: toBase64(new Uint8Array(await prepared.arrayBuffer())) });
+      } catch {
+        // Pièce illisible : elle n'est pas transmise, la complétion continue sans elle.
+      }
+    }
+    return media;
+  };
   const requestAi = async (mode: AiMode, instruction?: string) => {
     if (aiWorking || syncing || !(mode === 'note' ? canDraftProcedure : aiAvailable)) return;
     const projectId = draftRef.current.project_id;
@@ -577,10 +600,12 @@ export function EntryEditor({
         : mode === 'note'
           ? await completeNote(settings, title, {
             refinement,
+            media: await entryImageMedia(settings),
             context: {
               ...context,
               attachments: attachments.map((file) => file.filename),
-              linkedTasks: linkedTasks.map((task) => task.title),
+              linkedTasks: linkedTasks.map((linked) => linked.title),
+              ...(task ? { task: { title: task.title, status: task.status === 'done' ? 'Terminée' : task.status === 'doing' ? 'En cours' : 'À faire' } } : {}),
               text: source,
             },
           })
@@ -1133,7 +1158,7 @@ export function EntryEditor({
               disabled={aiWorking || syncing}
               title={isProcedure
                 ? 'Complète la procédure à partir du titre, de ce qui est déjà écrit et du contexte du projet (envoyés au service IA configuré en Paramètres, à relire avant application)'
-                : 'Rédige la note complète à partir du titre et de ce qui est déjà écrit (titre, contenu, contexte du projet, noms des pièces jointes et tâches liées envoyés au service IA configuré en Paramètres) ; à relire avant application'}
+                : 'Rédige la note complète à partir du titre, de ce qui est déjà écrit, des documents de contexte du projet et — quand le modèle choisi les lit — de jusqu’à 2 images jointes (titre, contenu, documents, noms des pièces jointes, images et tâches liées envoyés au service IA configuré en Paramètres) ; étapes et prompt pour agent de code peuvent être proposés quand la note prépare un travail. À relire avant application'}
               onClick={() => void requestAi(isProcedure ? 'procedure' : 'note')}
             >
               Compléter

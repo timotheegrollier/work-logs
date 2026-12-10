@@ -465,15 +465,24 @@ tâches voisines.
 intertitres et cases « à faire » seulement si la note en a besoin). Tout ce qui est écrit
 est gardé — commandes et valeurs à l'identique, cases cochées ou non — rien de prévu ne
 devient « fait », et l'IA écrit « à préciser » plutôt que d'inventer un fait, une valeur,
-une date ou un nom. Avec un titre seul, elle propose le plan de la note. Partent aussi le
-contexte du projet, les titres des tâches liées et les noms des pièces jointes. La
-proposition se relit : rien n'est écrit avant **Appliquer la note** (**Rafraîchir**
-redemande, **Ignorer** abandonne). La même action complète une procédure et un fichier du
-dossier partagé (voir « Procédures »). Pas de menu IA sur une note Google : son contenu
-n'est jamais envoyé. Une note riche passe par le Markdown : appliquer remet à plat
-surlignage, couleurs et alignements, et une case proposée y devient une puce.
+une date ou un nom. Avec un titre seul, sans document fourni ni image jointe, elle propose
+le plan de la note. Partent aussi le contexte du projet, les titres des tâches liées et les
+noms des pièces jointes. Les documents de contexte fournis peuvent désormais nourrir la
+note — en cas de contradiction, la note ouverte prime — et, quand le modèle choisi lit les
+images, jusqu'à deux captures jointes sont transmises et lues (libellés visibles compris) ;
+avec un modèle texte seul, seuls les noms des pièces partent. Quand la note prépare un
+travail, la proposition ajoute le résultat attendu, les étapes exactes en cases à cocher
+et une vérification ; pour une modification de logiciel ou d'écran, elle ajoute un bloc
+« Prompt pour agent de code » prêt à copier. Une note qui raconte un fait passé reste un
+récit, sans ces sections. La proposition se relit : rien n'est écrit avant
+**Appliquer la note** (**Rafraîchir** redemande, **Ignorer** abandonne). La même action
+complète une procédure et un fichier du dossier partagé (voir « Procédures »). Pas de menu
+IA sur une note Google : son contenu n'est jamais envoyé. Une note riche passe par le
+Markdown : appliquer remet à plat surlignage, couleurs et alignements, et une case
+proposée y devient une puce.
 
-Pour compléter une **tâche**, ouvre sa note depuis le tableau et choisis **✨ IA › Compléter**.
+Pour compléter une **tâche**, ouvre sa note depuis le tableau et choisis **✨ IA › Compléter** :
+la tâche, ses documents liés et ses captures jointes entrent alors dans la demande.
 **✨ IA › Suggérer des sous-tâches** propose des cases à insérer dans cette même note.
 
 **Ajuster la proposition** précise ce qui est attendu : par exemple « Garde les commandes

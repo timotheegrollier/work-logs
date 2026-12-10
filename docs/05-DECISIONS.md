@@ -4387,3 +4387,50 @@ Validation : `entries.test.js` (état trié, champ conservé), `backup.test.js` 
 `backup-format.test.js` (export, ancien export, valeur invalide), `localApi.test.ts` (miroir
 PWA), `lib.test.ts` (ordre des tâches), `App.writing.test.tsx` (épingler, section, éditeur,
 relâcher).
+
+## 106. Compléter lit les documents fournis et les images jointes de la note — 2026-12-10
+
+**La demande.** Une tâche déjà créée (« Modifier la page devis : séparer les devis et
+alléger le collapse ») complétée depuis le menu IA ne changeait pas : la note ne reprenait
+ni le contexte de la tâche, ni ses captures, et ne proposait ni les étapes à réaliser ni un
+prompt transmissible à un agent de code. L'objectif est que l'IA lise le contexte de la
+tâche et les données déjà transmises — documents liés, images jointes — pour proposer les
+étapes exactes, voire un prompt prêt à copier.
+
+**Révision de §42, sur ce seul point.** Jusqu'ici, le titre et le texte de la note étaient
+les seules sources de faits de « Compléter » (§42) : les documents de contexte n'éclairaient
+que le vocabulaire et les pièces jointes ne partaient que par leur nom. Désormais, pour
+toute note complétée :
+
+- les **documents fournis en contexte** (ceux que `loadAiContext` sélectionne pour le
+  projet, documents liés à la tâche en tête, décochables dans « Contexte utilisé par
+  l'IA ») sont des sources de faits comme les images transmises. La note ouverte reste la
+  source principale et prime en cas de contradiction : l'écart est présenté comme un point
+  à vérifier. Le profil et les repères du projet restent du seul vocabulaire ; les tâches
+  voisines et le vocabulaire global restent exclus (`noteCompletionContext` inchangé), de
+  sorte qu'une complétion de note n'importe toujours pas les autres travaux du projet ;
+- jusqu'à **deux images jointes** de l'entrée sont transmises, préparées comme celles de
+  l'assistant (§105 : reconnues par leurs octets, réduites à 1 024 px), seulement si le
+  modèle choisi lit le binaire (`aiSupportsMedia` : gratuit intégré, clé fournisseur ou
+  endpoint local ; ni navigateur ni Groq texte). Sinon, seuls les noms partent, comme
+  avant, et la consigne ne promet aucune lecture d'image. Une pièce illisible est sautée
+  sans arrêter la complétion ;
+- quand la note **prépare un travail** — a fortiori la note principale d'une tâche, nommée
+  avec son statut dans la demande — la proposition déduit le résultat attendu,
+  donne les **étapes exactes** en cases « - [ ] » (dans la liste déjà écrite, sans jamais
+  répéter une étape présente), une vérification observable si elle découle des éléments,
+  et, pour une modification de logiciel ou d'écran, un bloc « ## Prompt pour agent de code »
+  autonome de moins de 4 000 caractères : repères vérifiés (libellés des captures cités par
+  leur nom), périmètre, marche, critères, demande de repérer le code dans le dépôt, sans
+  inventer route, pile ni seuil. Une note qui raconte un fait passé reste un récit ;
+- tout le reste de §42 tient : tout le texte déjà écrit est gardé, une action prévue reste
+  à faire, « à préciser » plutôt qu'inventé, proposition relue avant application (§17),
+  affinement inchangé, pas de bouton, mode, route, migration ni dépendance ajoutés. Le
+  contenu d'un document Google ne transite toujours pas ; les autres pièces jointes que
+  des images restent annoncées par leur nom.
+
+**Validation.** `ai-suggest.test.ts` (consigne révisée, section de tâche et d'images,
+transmission au modèle qui lit les images, simple nom chez Groq texte),
+`App.writing.test.tsx` (note de tâche : capture jointe et document lié dans la demande,
+étapes et prompt appliqués après relecture), `ai-efficiency.test.ts`. Le service IA est
+simulé : la qualité réelle se juge avec la recette §14 de `04-RECETTES.md`.
