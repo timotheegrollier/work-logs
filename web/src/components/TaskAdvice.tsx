@@ -110,7 +110,14 @@ export function TaskAdvice({ tasks, activeTasks = tasks, projects, onTask, missi
           <ol>{result.order.map((item) => {
             const task = tasks.find((candidate) => candidate.id === item.id);
             if (!task) return null;
-            return <li key={item.id} className={task.status === 'done' ? 'is-done' : undefined}><button type="button" className="overview-task-title" onClick={() => onTask(task)}>{task.title}</button>{task.status === 'done' && ' · terminée'}{item.reason && <p>{item.reason}</p>}{item.advice && <p>{item.advice}</p>}</li>;
+            return <li key={item.id} className={task.status === 'done' ? 'is-done' : undefined}>
+              <button type="button" className="overview-task-title" onClick={() => onTask(task)}>{task.title}</button>{task.status === 'done' && ' · terminée'}
+              {item.reason && <p>{item.reason}</p>}
+              {item.advice && <p>{item.advice}</p>}
+              {item.steps?.length ? <ol aria-label={`Marche à suivre pour ${task.title}`}>
+                {item.steps.map((step) => <li key={step}><p>{step}</p></li>)}
+              </ol> : null}
+            </li>;
           })}</ol>
         </div>
         <p className="ai-hint">Conseils à vérifier : aucune tâche n’a été modifiée.</p>

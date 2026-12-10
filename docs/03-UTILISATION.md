@@ -295,8 +295,9 @@ pas décodés — l'aperçu le dit franchement et renvoie au téléchargement.
   documents par tâche, 40 documents et 600 caractères par extrait.
   Les pièces jointes et documents Google ne sont pas lus ; les omissions sont annoncées.
   La réponse donne un résumé « En bref » (quoi faire, dans quel ordre, les conseils clés)
-  à côté de l’ordre détaillé. On peut cocher ou modifier les tâches en la suivant : elle
-  reste affichée et barre les tâches terminées. Elle disparaît si un document lié, les
+  à côté de l’ordre détaillé. Les premières tâches pertinentes peuvent inclure une marche à suivre
+  avec leur point de départ et une vérification concrète. On peut cocher ou modifier les tâches
+  en la suivant. Elle reste affichée et barre les tâches terminées. Elle disparaît si un document lié, les
   repères ou le projet analysé changent.
   L’ordre et les conseils sont à relire : aucune tâche n’est modifiée. Au-delà de 60 tâches,
   sélectionner celles à analyser. Si la réponse est partielle, elle le dit. Sur desktop,
@@ -484,8 +485,9 @@ appliquer ne crée qu'un brouillon local, à envoyer avec **Enregistrer sur le p
 **✨ IA › Suggérer des tâches avec l’IA**, dans une note locale Markdown ou riche, propose
 les actions écrites dans la note et peut aussi déduire une suite raisonnable. Le titre,
 le brouillon et le contexte du projet partent au service IA configuré ; chaque proposition
-est accompagnée d'un extrait exact de la note. Les déductions ne sont ni des faits accomplis
-ni des engagements : vérifier les propositions avant de sélectionner et créer les tâches
+est accompagnée d'un extrait exact de la note. Les étapes proposées se relisent avant de
+créer les tâches, puis deviennent des cases à cocher dans chaque note de tâche. Les déductions
+sont des pistes à vérifier avant de sélectionner et de créer les tâches
 liées. Chaque tâche reprend le projet et reste liée à la note, qui est conservée. L'IA propose
 une priorité haute, normale ou basse :
 les propositions sont présentées dans cet ordre et restent modifiables. Elle peut aussi
@@ -567,6 +569,11 @@ et les statuts des tâches. **Autres propositions de tâches** relance la géné
   image envoyée plus tôt et encore disponible dans le contexte, indique son nom dans ta demande.
   Au clic sur **Appliquer**, WorkLogs ajoute les fichiers d’origine aux pièces jointes de la note
   créée ou de la note principale de la tâche.
+- Joins une capture et indique le résultat recherché, par exemple « Modifier la page Devis,
+  séparer les devis et alléger le volet repliable ». L’assistant s’appuie sur les détails visibles
+  et propose un premier geste, les étapes suivantes et les vérifications à faire. Pour une modification
+  logicielle, **Prompt pour ton agent** prépare les instructions à transmettre avec **Copier le prompt**.
+  Tu peux ensuite demander de raccourcir ou de préciser ce prompt dans la même conversation.
 - « Classe cette note dans Contrôles et marque-la terminée. » L’assistant peut créer et classer
   les notes et les procédures locales, changer leur date, leur statut ou leur archivage.
   Une entrée terminée reste dans le journal jusqu’à son archivage. Il peut aussi proposer de

@@ -145,7 +145,9 @@ describe('IA dans les notes : contexte, affinement et actions', () => {
     });
     mockAiSuggest(JSON.stringify([
       { title: 'Vérifier la ventilation', priority: 'low', due_date: '2026-11-05', evidence: 'Le moteur surchauffe.' },
-      { title: 'Contrôler le moteur', priority: 'high', due_date: '2026-10-30', evidence: 'Le moteur surchauffe.', planning_reason: 'Surchauffe : intervention rapide suggérée.' },
+      { title: 'Contrôler le moteur', priority: 'high', due_date: '2026-10-30', evidence: 'Le moteur surchauffe.',
+        planning_reason: 'Surchauffe : intervention rapide suggérée.',
+        steps: ['[x] Relever la température du moteur.', 'Comparer le relevé à la plage du constructeur.'] },
     ]));
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Écrire' }));
@@ -158,6 +160,8 @@ describe('IA dans les notes : contexte, affinement et actions', () => {
     expect(within(proposal).getByLabelText('Priorité de l’action 2')).toHaveValue('low');
     expect(within(proposal).getByLabelText('Échéance de l’action 1')).toHaveValue('2026-10-30');
     expect(within(proposal).getByText('Surchauffe : intervention rapide suggérée.')).toBeInTheDocument();
+    expect(within(proposal).getByText('Relever la température du moteur.')).toBeInTheDocument();
+    expect(within(proposal).getByText('Comparer le relevé à la plage du constructeur.')).toBeInTheDocument();
     expect(JSON.stringify(aiBodies.at(-1))).toContain('Le moteur surchauffe.');
     expect(within(proposal).getAllByText('Le moteur surchauffe.', { selector: 'blockquote' })).toHaveLength(2);
     fireEvent.click(within(proposal).getByRole('checkbox', { name: 'Créer l’action Vérifier la ventilation' }));
@@ -171,6 +175,8 @@ describe('IA dans les notes : contexte, affinement et actions', () => {
     const created = row(api.db, "SELECT id,project_id,priority,due_date,status FROM tasks WHERE title='Contrôler le moteur du bassin'");
     expect(created).toMatchObject({ project_id: 'pr_bassin', priority: 'high', due_date: '2026-11-01', status: 'doing' });
     expect(row(api.db, 'SELECT entry_id FROM task_entries WHERE task_id=? AND entry_id=?', created.id, 'en_note').entry_id).toBe('en_note');
+    expect(row(api.db, 'SELECT content_md FROM entries JOIN tasks ON tasks.entry_id=entries.id WHERE tasks.id=?', created.id).content_md)
+      .toBe('## Étapes suggérées\n- [ ] Relever la température du moteur.\n- [ ] Comparer le relevé à la plage du constructeur.\n\n## Extrait de la note\nLe moteur surchauffe.');
     expect(row(api.db, "SELECT count(*) AS n FROM tasks WHERE title='Vérifier la ventilation'").n).toBe(0);
     expect(screen.getByLabelText('Contenu en Markdown')).toHaveValue('Le moteur surchauffe.');
   });

@@ -317,7 +317,7 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
     // « Régénérer » remplace le dernier échange : sa première réponse ne sert pas d’historique.
     const history = session.turns.filter((turn) => turn.id !== retry?.id).flatMap((turn): ChatHistoryItem[] => {
       if (!turn.answer?.usedAi || (turn.answer.usedSharedContent && !session.allowSharedContent)) return [];
-      const { proposals, tasks, documents, sharedDocuments, reply, usedSharedContent, question, consultedLinks, review } = turn.answer;
+      const { proposals, tasks, documents, sharedDocuments, reply, usedSharedContent, question, consultedLinks, review, agentPrompt } = turn.answer;
       const actions = proposals.map(({ status, proposal }) => `[${PROPOSAL_WORDS[status]}] ${proposal.label}`);
       const comparison = (review ?? []).map(({ kind, older, newer, evidence }) =>
         `[constat à vérifier] ${CHAT_REVIEW_LABELS[kind]} : « ${older.item.title} » / « ${newer.item.title} ». ${evidence}`);
@@ -333,6 +333,7 @@ export function AiChat({ open, projectId, projectName, tasks, categoryId, openTi
         ...(proposedProjectTasks.length > 0 && { proposedProjectTasks }),
         ...(question && { question }),
         ...(consultedLinks && { consultedLinks }),
+        ...(agentPrompt && { agentPrompt }),
       }];
     });
     updateSession(sessionId, (current) => ({
@@ -615,26 +616,31 @@ function copyFromClick(text: string): boolean {
   }
 }
 
-function CopyChatReply({ reply }: { reply: string }) {
+const COPY_CHAT_LABELS = {
+  reply: { label: 'Copier la réponse', caption: 'Copier', success: 'Réponse copiée', failure: 'Impossible de copier la réponse' },
+  prompt: { label: 'Copier le prompt', caption: 'Copier le prompt', success: 'Prompt copié', failure: 'Impossible de copier le prompt' },
+};
+
+function CopyChatText({ text, kind }: { text: string; kind: keyof typeof COPY_CHAT_LABELS }) {
+  const { label, caption, success, failure } = COPY_CHAT_LABELS[kind];
   const [feedback, setFeedback] = useState('');
   const timer = useRef<number>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const copy = async () => {
     let copied = false;
     try {
-      await navigator.clipboard.writeText(reply);
+      await navigator.clipboard.writeText(text);
       copied = true;
     } catch {
-      copied = copyFromClick(reply);
+      copied = copyFromClick(text);
     }
-    setFeedback(copied ? 'Réponse copiée' : 'Impossible de copier la réponse');
+    setFeedback(copied ? success : failure);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setFeedback(''), 2500);
   };
-  const label = feedback || 'Copier la réponse';
-  return <button className="ghost" type="button" aria-label={label} title={label} onClick={() => void copy()}>
-    <ChatIcon name={feedback === 'Réponse copiée' ? 'check' : 'copy'} />
-    <span aria-live="polite">{feedback || 'Copier'}</span>
+  return <button className="ghost" type="button" aria-label={feedback || label} title={feedback || label} onClick={() => void copy()}>
+    <ChatIcon name={feedback === success ? 'check' : 'copy'} />
+    <span aria-live="polite">{feedback || caption}</span>
   </button>;
 }
 
@@ -817,6 +823,15 @@ function ChatPane({
                     )}
                     {answer && <>
                       {reply && <ChatReply reply={reply} />}
+                      {answer.agentPrompt && <div className="ai-chat-agent-prompt">
+                        <details className="ai-chat-review">
+                          <summary>Prompt pour ton agent</summary>
+                          <pre tabIndex={0}>{answer.agentPrompt}</pre>
+                        </details>
+                        <div className="ai-chat-reply-actions">
+                          <CopyChatText text={answer.agentPrompt} kind="prompt" />
+                        </div>
+                      </div>}
                       {answer.notice && <p className="notice" role={localFallback ? 'status' : undefined}>{answer.notice}</p>}
                       {answer.question && <ChatQuestionCard question={answer.question}
                         onReply={latest && !busy && !reading ? (choice) => {
@@ -840,7 +855,7 @@ function ChatPane({
                         {targets.length >= 2 && <button className="task-primary ai-chat-apply-all" type="button" onClick={() => { focusField(); onApply(turn.id, targets); }}>Tout appliquer ({targets.length})</button>}
                       </div>}
                       {(reply || canRegenerate || Boolean(answer.activity?.length)) && <div className="ai-chat-reply-actions">
-                        {reply && <CopyChatReply reply={reply} />}
+                        {reply && <CopyChatText text={reply} kind="reply" />}
                         {canRegenerate && !(projectIdeas && answer.usedAi) && <button className="ghost" type="button" aria-label={localFallback ? 'Réessayer la demande' : 'Régénérer la réponse'}
                           onClick={() => { focusField(); onRetry(turn); }}>
                           <ChatIcon name="refresh" /><span>{localFallback ? 'Réessayer la demande' : 'Régénérer'}</span>

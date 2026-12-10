@@ -4260,6 +4260,14 @@ et l’objectif initial. Les suites proposées sont propres au sujet. Les change
 passent toujours par la confirmation et les mêmes validations. Une recherche supplémentaire
 sans résultat nouveau ne déclenche pas d’appel au modèle.
 
+Les demandes de mise en œuvre, même sous la forme d’un intitulé, donnent lieu à un résultat
+visé, une première action, des étapes et des vérifications. Les consignes communes s’appliquent
+aux brouillons, aux notes à compléter, aux procédures et aux conseils sur les tâches selon
+leur format. Les étapes d’une tâche suggérée sont relues puis conservées dans sa note en cases
+à cocher. Pour une demande logicielle, l’assistant prépare en plus un prompt autonome, qu’il
+peut ancrer dans les libellés lisibles d’une capture. WorkLogs affiche ce texte à part pour
+la copie et transmet un extrait borné du dernier prompt dans l’historique de la relance.
+
 Le choix du service est visible dans Assistance IA, accessible depuis l’assistant par
 « Réglages IA ». Le Worker WorkLogs reste sélectionné par défaut et conserve les quotas
 partagés. Une clé personnelle Groq appelle directement le fournisseur sur son propre quota

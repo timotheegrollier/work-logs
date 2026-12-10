@@ -1,6 +1,7 @@
 import { useRef, type ComponentProps } from 'react';
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { applyChatProposal, askAssistant, type ChatAnswer, type ChatProposal } from '../ai-chat';
 import { AiCancelled, BROWSER_AI_ENDPOINT, BROWSER_AI_MODEL, saveAiSettings } from '../ai-suggest';
 import * as attachmentDownload from '../attachment-download';
@@ -113,6 +114,31 @@ describe('assistant : conversation', () => {
     await answered(answer({ reply: 'Voici.', tasks: [task], documents: [documentSummary, other], proposals: [createTask('A')] }), 'Où en est la pompe ?');
     await answered(answer({ reply: 'Ensuite.' }), 'Et la deuxième ?');
     expect(ask.mock.calls.at(-1)![1].history[1].text).toBe('[proposée] Créer la tâche « A »\n[affiché] « Réparer la pompe »\n[affiché] « Réglage de la pompe »\n[affiché] « Vidange »\nVoici.');
+  });
+
+  test('le prompt se copie séparément de la réponse, se relit en texte et reste disponible pour la relance', async () => {
+    const user = userEvent.setup();
+    const reply = 'Commence par repérer le regroupement des devis.';
+    const agentPrompt = 'Inspecte la page Devis.\n\n1. Sépare les devis.\n2. Allège le panneau repliable.\nExemple littéral <img src="exemple.png">';
+    render(<Host />);
+    await answered(answer({ reply, agentPrompt }), 'Modifier la page Devis.');
+
+    const summary = chat().getByText('Prompt pour ton agent');
+    const preview = summary.closest('details')!;
+    expect(preview).not.toHaveAttribute('open');
+    await user.click(chat().getByRole('button', { name: 'Copier le prompt' }));
+    expect(await navigator.clipboard.readText()).toBe(agentPrompt);
+    expect(chat().getByRole('button', { name: 'Prompt copié' })).toBeVisible();
+
+    await user.click(summary);
+    expect(preview).toHaveAttribute('open');
+    expect(preview.querySelector('pre')?.textContent).toBe(agentPrompt);
+    expect(preview.querySelector('img')).toBeNull();
+    await user.click(chat().getByRole('button', { name: 'Copier la réponse' }));
+    expect(await navigator.clipboard.readText()).toBe(reply);
+
+    await answered(answer({ reply: 'Je le raccourcis.' }), 'Raccourcis le prompt.');
+    expect(ask.mock.calls.at(-1)![1].history[1]).toMatchObject({ role: 'assistant', text: reply, agentPrompt });
   });
 
   test('Entrée envoie, Maj+Entrée va à la ligne et la réponse affiche du Markdown assaini', async () => {

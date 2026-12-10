@@ -770,9 +770,13 @@ export function EntryEditor({
           continue;
         }
         try {
+          const steps = action.steps?.map((step) => `- [ ] ${step.replace(/[\\[\]<>]/g, '\\$&')}`);
+          const content = steps?.length
+            ? `## Étapes suggérées\n${steps.join('\n')}\n\n## Extrait de la note\n${action.evidence}`
+            : action.evidence;
           await api.createTaskFromEntry(entry.id, {
             title: action.title.trim(),
-            content_md: action.evidence,
+            content_md: content,
             due_date: action.due_date || null,
             priority: action.priority ?? 'normal',
             ...(index === inProgressIndex && { status: 'doing' }),
@@ -1239,6 +1243,10 @@ export function EntryEditor({
             </div>
             {action.planning_reason && <small>{action.planning_reason}</small>}
             <blockquote className="ai-action-evidence">{action.evidence}</blockquote>
+            {action.steps?.length ? <div className="ai-action-steps">
+              <strong>Étapes suggérées</strong>
+              <ol>{action.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+            </div> : null}
           </li>)}
         </ul>}
         <div className="task-creator-actions">

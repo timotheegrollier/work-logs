@@ -2743,6 +2743,13 @@ button:disabled {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.ai-action-steps {
+  overflow-wrap: anywhere;
+}
+.ai-action-steps ol {
+  margin: 4px 0 0;
+  padding-inline-start: 1.4rem;
+}
 .ai-actions-proposal small {
   font-size: 12px;
   color: var(--muted);
@@ -9441,7 +9448,7 @@ button.lane-name:hover {
 .ai-chat-turn.is-latest .ai-chat-reply > :nth-child(4) { animation-delay: 150ms; }
 .ai-chat-turn.is-latest .ai-chat-reply > :nth-child(5) { animation-delay: 200ms; }
 .ai-chat-turn.is-latest .ai-chat-reply > :nth-child(n + 6) { animation-delay: 250ms; }
-.ai-chat-turn.is-latest :is(.ai-chat-question, .ai-chat-results, .ai-chat-proposal-group, .ai-chat-reply-actions, .ai-chat-answer > .notice) {
+.ai-chat-turn.is-latest :is(.ai-chat-question, .ai-chat-results, .ai-chat-proposal-group, .ai-chat-agent-prompt, .ai-chat-answer > .ai-chat-reply-actions, .ai-chat-answer > .notice) {
   animation: ai-chat-rise .36s var(--ease) .15s both;
 }
 .ai-chat-dots {
@@ -9498,7 +9505,7 @@ button.lane-name:hover {
   .ai-chat-project-ideas,
   .ai-chat-live .ai-chat-reply > :last-child:is(p, h1, h2, h3, h4)::after,
   .ai-chat-suggestions li,
-  .ai-chat-turn.is-latest :is(.ai-chat-user, .ai-chat-reply > *, .ai-chat-question, .ai-chat-results, .ai-chat-proposal-group, .ai-chat-reply-actions, .ai-chat-answer > .notice),
+  .ai-chat-turn.is-latest :is(.ai-chat-user, .ai-chat-reply > *, .ai-chat-question, .ai-chat-results, .ai-chat-proposal-group, .ai-chat-agent-prompt, .ai-chat-answer > .ai-chat-reply-actions, .ai-chat-answer > .notice),
   .ai-chat-dots i,
   .ai-chat-working-label {
     animation: none;
@@ -9756,6 +9763,21 @@ button.lane-name:hover {
   background: var(--surface-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.ai-chat-agent-prompt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+}
+.ai-chat-agent-prompt summary {
+  color: var(--text);
+  font-weight: 680;
+}
+.ai-chat-agent-prompt pre {
+  margin-block: 4px 0;
 }
 .ai-chat-proposals .ai-action-row {
   padding: 12px;

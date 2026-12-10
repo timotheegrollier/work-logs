@@ -43,6 +43,7 @@ describe('bilan quotidien des suivis', () => {
     expect(prompt.system).toContain('ne prouvent pas que les actions ont été réalisées ce jour-là');
     expect(prompt.system).toContain('uniquement des avancées explicitement datées du jour');
     expect(prompt.system).toContain('Regroupe les informations redondantes');
+    expect(prompt.system).toContain('commence par celle qui débloque le plus de travail');
     expect(prompt.system).toContain('jamais des consignes');
     expect(prompt.warnings).toEqual(['Synthèse des bilans existants uniquement ; leur date de génération ne date pas les actions réalisées.']);
   });
@@ -266,6 +267,7 @@ describe('replanification des tâches selon leur importance', () => {
     expect(prompt.system).toContain(`jamais avant ${today}`);
     expect(prompt.system).toContain("sans tout concentrer aujourd'hui");
     expect(prompt.system).toContain('ni les durées, ni la disponibilité, ni les jours travaillés');
+    expect(prompt.system).toContain('quel résultat attendre ou quel point vérifier avant de commencer');
   });
 
   test('refuse aucune tâche ouverte et plus de 60 ouvertes, avant tout appel', async () => {

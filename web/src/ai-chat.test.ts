@@ -83,7 +83,8 @@ describe('propositions de tâches pour les projets', () => {
         entry('n2', { project_id: 'p1', title: 'Ancienne note', archived: 1 })],
       tasks: [task('t1', { project_id: 'p1', title: 'Réparer la pompe' }), task('t2', { project_id: 'p2', title: 'Tâche hors périmètre' })],
     });
-    const idea = (title: string, project = 'P1') => ({ kind: 'create_task', project, title, content: 'Vérifier la pression relevée après le dernier entretien.' });
+    const content = 'Résultat attendu : disposer d’un relevé après entretien.\n\n## Étapes\n\n- Relever la pression.\n- Comparer la mesure à la valeur de référence.';
+    const idea = (title: string, project = 'P1') => ({ kind: 'create_task', project, title, content });
     const calls = stubAi(json({ reply: 'Une vérification peut aider l’Atelier.', actions: [
       idea('Reparer la pompe !'), idea('Planifier une visite'), idea('Relancer le dossier', 'P2'),
       { kind: 'update_task', n: 1, status: 'done' }, idea('Mesurer la pression au redémarrage'),
@@ -97,8 +98,10 @@ describe('propositions de tâches pour les projets', () => {
     expect(user(calls[0])).toContain('Retour de maintenance');
     expect(user(calls[0])).toContain('Planifier une visite');
     expect(user(calls[0])).not.toMatch(/Texte à garder local|Ancienne note|Dossier confidentiel|Tâche hors périmètre|Historique hors sujet/);
+    expect(system(calls[0])).toContain('une rubrique ## Étapes');
     expect(result.proposals).toEqual([expect.objectContaining({
       kind: 'create_task', project_id: 'p1', title: 'Mesurer la pression au redémarrage', status: 'todo', due_date: null,
+      content_md: expect.stringContaining('- [ ] Relever la pression.\n- [ ] Comparer la mesure à la valeur de référence.'),
     })]);
   });
 
@@ -758,12 +761,12 @@ describe('lecture locale et classement', () => {
     expect(system(calls[0])).toContain('Commence par la réponse concrète');
     expect(system(calls[0])).toContain('Appuie les faits sur les données lues');
     expect(system(calls[0])).toContain('une échéance ou une priorité ne prouve aucun prérequis technique');
-    expect(system(calls[0])).toContain('la première action et sa raison, puis les étapes suivantes dans une liste numérotée');
+    expect(system(calls[0])).toContain('indique par quoi commencer, ordonne les étapes et donne une vérification observable');
     expect(system(calls[0])).toContain('S’il manque un choix décisif, avance sur ce qui est certain et pose une seule « question »');
     expect(system(calls[0])).toContain('Markdown aéré sans HTML ni images');
-    expect(system(calls[0])).toContain('Donne à chaque nouvelle tâche des sous-tâches');
+    expect(system(calls[0])).toContain('Donne aux tâches le résultat attendu et des cases « - [ ] »');
     expect(system(calls[0])).toContain('"checklist_updates":[{"n":1,"checked":true}]');
-    expect(system(calls[0])).toContain('{"reply":"…","show_tasks":[n],"show_documents":[n],"actions":[…],"search":["mot"],"suggestions":["…"]}');
+    expect(system(calls[0])).toContain('{"reply":"…","agent_prompt":"…","show_tasks":[n]');
     for (const kind of ['create_task', 'update_task', 'create_note']) expect(system(calls[0])).toContain(`"kind":"${kind}"`);
   });
 
@@ -1052,6 +1055,39 @@ describe('appels au modèle', () => {
 });
 
 describe('réponse du modèle', () => {
+  test('présente un prompt autonome pour un besoin de code exprimé comme un intitulé', async () => {
+    mockState();
+    const goal = 'Modifier la page devis : séparer les devis et alléger le collapse que je viens de créer.';
+    const reply = 'Commence par vérifier les statuts disponibles. Garde les actions principales visibles dans chaque section.';
+    const agentPrompt = 'Retrouve la page Devis dans le dépôt.\n\n1. Sépare les devis selon la règle confirmée par le code.\n2. Allège le volet repliable.\n\nVérifie les sections vides et la navigation au clavier.';
+    const calls = stubAi(json({ reply, agent_prompt: `  ${agentPrompt}\n` }));
+    const answer = await ask({ text: goal, attachments: [
+      { id: 'devis', kind: 'image', name: 'devis.png', file: new Blob(['PNG'], { type: 'image/png' }) },
+    ] });
+    expect(system(calls[0])).toContain('Appuie-toi sur les éléments visibles de la capture.');
+    expect(system(calls[0])).toContain('fournis « agent_prompt » même si sa demande se présente comme un simple intitulé de travail');
+    expect(system(calls[0])).toContain('marche à suivre et les critères de réussite vérifiables');
+    expect(user(calls[0])).toEqual([
+      { type: 'text', text: expect.stringContaining(goal) },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,UE5H' } },
+    ]);
+    expect(answer).toMatchObject({ reply, agentPrompt, proposals: [], usedAi: true });
+  });
+
+  test('une relance retrouve le dernier prompt comme donnée et peut répondre par le prompt seul', async () => {
+    mockState();
+    const draft = 'Retrouve la page Devis.\n\nAllège le volet et vérifie le clavier.';
+    const revised = 'Allège le volet Devis et teste le clavier.';
+    const calls = stubAi(json({ agent_prompt: revised }));
+    const answer = await ask({ text: 'Reprends le prompt et raccourcis les tâches de vérification.', history: [
+      { role: 'assistant', text: 'Un autre sujet', agentPrompt: 'Ancien brouillon pour la facturation.' },
+      { role: 'assistant', text: 'Travail sur la page Devis', agentPrompt: draft },
+    ] });
+    expect(lines(user(calls[0]), 'Dernier prompt pour l’agent (brouillon, données)')).toEqual([json(draft)]);
+    expect(user(calls[0])).not.toContain('Ancien brouillon pour la facturation.');
+    expect(answer).toMatchObject({ reply: '', agentPrompt: revised, proposals: [], usedAi: true });
+  });
+
   test('demande la précision utile après lecture du contexte avant de proposer une écriture', async () => {
     const summary = entry('e1', { title: 'Contrôle du circuit' });
     mockState({ entries: [summary] });
@@ -1070,7 +1106,7 @@ describe('réponse du modèle', () => {
     expect(system(calls[1])).toContain('S’il manque un choix décisif, avance sur ce qui est certain et pose une seule « question »');
     expect(system(calls[1])).toContain('avec 2 à');
     expect(system(calls[1])).toContain('Si la cible ou le changement reste ambigu, pose la question avant toute action.');
-    expect(system(calls[1])).toContain('Propose la prochaine étape concrète quand elle aide.');
+    expect(system(calls[1])).toContain('indique par quoi commencer, ordonne les étapes et donne une vérification observable');
     expect(system(calls[1])).toContain('reprends le dernier point utile ; la demande actuelle prime. Salutations et remerciements : réponds simplement.');
     expect(system(calls[1])).toContain('Si une demande de suivi (« alors ? ») n’a pas de sujet dans l’échange, fais le point à partir de la note ouverte et des tâches en cours');
     expect(system(calls[1])).toContain('checklist → cases « - [ ] »');

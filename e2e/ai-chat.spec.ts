@@ -1224,6 +1224,77 @@ test('l’assistant analyse une image puis joint l’original à la tâche et à
   }
 });
 
+test('l’assistant conseille à partir d’une capture de devis et prépare un prompt à copier', async ({ page, context, request }) => {
+  const project = await post(request, '/api/projects', { name: 'Page Devis' });
+  const filename = 'page-devis.png';
+  const question = 'Modifier la page devis : séparer les devis et alléger le collapse que je viens de créer';
+  const reply = [
+    'La capture montre des brouillons et des devis envoyés dans « Tous les devis ».',
+    '1. Sépare les deux statuts en sections et affiche les actions essentielles dans chaque ligne.',
+    '2. Laisse les détails secondaires dans le volet repliable et vérifie son ouverture au clavier.',
+  ].join('\n\n');
+  const agentPrompt = [
+    'Dans le dépôt de l’application, retrouve la page Devis et son volet « Tous les devis ».',
+    'La capture page-devis.png montre DEV-001 en brouillon et DEV-002 envoyé.',
+    '',
+    '1. Vérifie les statuts existants, puis sépare les brouillons des devis envoyés.',
+    '2. Garde le numéro, le statut et les actions principales visibles dans chaque ligne.',
+    '3. Déplace les détails secondaires dans le volet et conserve les actions existantes.',
+    '',
+    'Vérifie les sections vides, l’affichage mobile et l’ouverture du volet au clavier.',
+  ].join('\n');
+  try {
+    await page.setContent(`
+      <main>
+        <h1>Devis</h1>
+        <details open>
+          <summary>Tous les devis</summary>
+          <p>DEV-001 — Brouillon</p>
+          <p>DEV-002 — Envoyé</p>
+        </details>
+      </main>`);
+    const screenshot = await page.screenshot({ clip: { x: 0, y: 0, width: 640, height: 240 } });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.addInitScript((projectId) => localStorage.setItem('worklogs-project', projectId), project.id);
+    await page.route('**/chat/completions', (route) => {
+      const request = route.request();
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: completionHeaders });
+      const { messages } = request.postDataJSON();
+      expect(messages[0].content).toContain('agent_prompt');
+      expect(messages[0].content).toContain('Appuie-toi sur les éléments visibles de la capture.');
+      expect(messages[1].content).toEqual([
+        { type: 'text', text: expect.stringContaining(question) },
+        { type: 'image_url', image_url: { url: `data:image/png;base64,${screenshot.toString('base64')}` } },
+      ]);
+      expect(messages[1].content[0].text).toContain(filename);
+      return fulfillCompletion(route, { reply, agent_prompt: agentPrompt });
+    });
+
+    await page.goto('/');
+    await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
+    const chat = assistant(page);
+    await chat.getByLabel('Fichiers à joindre').setInputFiles({ name: filename, mimeType: 'image/png', buffer: screenshot });
+    await expect(chat.getByRole('list', { name: 'Pièces jointes du brouillon' }).getByText(filename)).toBeVisible();
+    await messageField(page).fill(question);
+    await chat.getByRole('button', { name: 'Envoyer', exact: true }).click();
+
+    await expect(chat.getByText('La capture montre des brouillons et des devis envoyés dans « Tous les devis ».')).toBeVisible();
+    await expect(chat.getByRole('listitem').filter({ hasText: 'vérifie son ouverture au clavier' })).toBeVisible();
+    const prompt = chat.getByText('Prompt pour ton agent', { exact: true });
+    await expect(prompt).toBeVisible();
+    await chat.getByRole('button', { name: 'Copier le prompt', exact: true }).click();
+    await expect(chat.getByRole('button', { name: 'Prompt copié', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(agentPrompt);
+    await prompt.click();
+    await expect(chat.getByText('Vérifie les sections vides, l’affichage mobile et l’ouverture du volet au clavier.', { exact: false })).toBeVisible();
+
+    const state = await (await request.get(`/api/state?project_id=${project.id}`)).json() as AppState;
+    expect(state).toMatchObject({ tasks: [], entries: [] });
+  } finally {
+    await cleanProject(page, request, project.id);
+  }
+});
+
 test('sélectionne, colle et dépose des pièces, puis récupère le brouillon avant de l’envoyer', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('worklogs-ai-key', 'cle-e2e');

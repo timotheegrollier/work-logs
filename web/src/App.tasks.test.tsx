@@ -1862,7 +1862,11 @@ describe('vue d’ensemble des projets', () => {
       ],
     });
     for (const id of ['en_keep', 'en_skip']) api.db.prepare('INSERT INTO task_entries (task_id,entry_id,created_at) VALUES (?,?,?)').run('tk_a', id, new Date().toISOString());
-    mockAiSuggest('{"summary":"Commence par la fuite de la pompe, puis vérifie le joint.","order":[{"n":1,"reason":"Une fuite attend.","advice":"Vérifier le joint."}]}');
+    mockAiSuggest(JSON.stringify({
+      summary: 'Commence par la fuite de la pompe, puis vérifie le joint.',
+      order: [{ n: 1, reason: 'Une fuite attend.', advice: 'Vérifier le joint.',
+        steps: ['Localiser le raccord qui fuit.', 'Vérifier si la fuite reprend après le contrôle.'] }],
+    }));
     render(<App />);
     await within(board()).findByRole('button', { name: 'Vérifier pompe' });
     fireEvent.click(screen.getByRole('button', { name: 'Vue d’ensemble des tâches' }));
@@ -1876,6 +1880,11 @@ describe('vue d’ensemble des projets', () => {
     const answer = await within(advice).findByRole('region', { name: 'Ordre conseillé par l’IA' });
     expect(within(answer).getByText('Une fuite attend.')).toBeInTheDocument();
     expect(within(answer).getByText('Vérifier le joint.')).toBeInTheDocument();
+    const steps = within(answer).getByRole('list', { name: 'Marche à suivre pour Vérifier pompe' });
+    expect(within(steps).getAllByRole('listitem').map((step) => step.textContent)).toEqual([
+      'Localiser le raccord qui fuit.',
+      'Vérifier si la fuite reprend après le contrôle.',
+    ]);
     expect(within(answer).getByRole('region', { name: 'Résumé des conseils IA' })).toHaveTextContent('Commence par la fuite de la pompe, puis vérifie le joint.');
     const prompt = (aiBodies[0] as { messages: { content: string }[] }).messages[1].content;
     expect(prompt).toContain('La pompe fuit depuis lundi.');
