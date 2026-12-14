@@ -1,6 +1,6 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
-## Lecture des diagrammes draw.io — 2026-12-14, en développement
+## Lecture des diagrammes draw.io — 2026-12-14, v0.108.0
 
 - Cliquer sur le nom d’un fichier `.drawio` ou `.drawio.xml` ouvre un aperçu local dans
   les notes, les procédures, les fichiers de projet et le dossier partagé. Le lecteur
