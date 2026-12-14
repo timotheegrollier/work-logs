@@ -9,12 +9,13 @@ import { AiMenu, AiPending } from './AiMenu';
 import { AiRefinement } from './AiRefinement';
 import { renderAiProposal } from '../markdown';
 import { editorKind, MAX_EDITABLE_TEXT, type FileAiMode, type FileAiProposal, type FileEditorHandle } from '../file-formats';
-import { imageMime, looksLikePdf } from '../file-preview';
+import { imageMime, looksLikePdf, previewKind } from '../file-preview';
 import { toBase64 } from '../docx-preview';
 import { bannerFor, idleExpired, lockBlocks, lockForgotten, lockMessage } from '../shared-session';
 import { requestLeave, setLeaveGuard } from '../shared-leave';
 import { TextFileEditor } from './TextFileEditor';
 import { FileIcon } from './FileIcon';
+import { DrawioView } from './DrawioView';
 import { CsvFileEditor } from './CsvFileEditor';
 import { DocxFileEditor } from './DocxFileEditor';
 import { XlsxFileEditor } from './XlsxFileEditor';
@@ -585,6 +586,7 @@ export function SharedFileEditor({ path, projectId = null, onOpenPath, onChanged
 
   const name = file?.name ?? basename(path);
   const kind = file ? editorKind(file.ext) : null;
+  const drawio = previewKind({ filename: name }) === 'drawio';
   // Les formats zip (Word, Excel, OpenDocument) ont leurs propres bornes, à la lecture de l'archive.
   const tooBig = Boolean(loaded && kind !== 'docx' && kind !== 'xlsx' && kind !== 'ods' && loaded.bytes.length > MAX_EDITABLE_TEXT);
   const blocked = (lockBlocks(file?.lock) || (lockForgotten(file?.lock) && !held)) && !override;
@@ -609,7 +611,7 @@ export function SharedFileEditor({ path, projectId = null, onOpenPath, onChanged
 
   // Un PDF se lit sur place (lecture seule) : la visionneuse intégrée garde son bouton de téléchargement.
   // Sur la PWA, pas d'aperçu (`null`) : le PDF garde son téléchargement.
-  const pdfUrl = loaded && !kind && looksLikePdf(loaded.bytes) ? api.sharedPreviewUrl(loaded.template, name) : null;
+  const pdfUrl = loaded && !kind && !drawio && looksLikePdf(loaded.bytes) ? api.sharedPreviewUrl(loaded.template, name) : null;
   const downloadUrl = useMemo(
     () => (loaded && !kind && !pdfUrl ? URL.createObjectURL(new Blob([loaded.bytes as BlobPart])) : ''),
     [loaded, kind, pdfUrl],
@@ -640,6 +642,7 @@ export function SharedFileEditor({ path, projectId = null, onOpenPath, onChanged
         {hasDraft && file?.state !== 'conflict' && (
           <button className="ghost" disabled={sending} onClick={() => void discard()}>Abandonner mes modifications</button>
         )}
+        {drawio && downloadUrl && <a className="ghost" href={downloadUrl} download={name}>Télécharger cette version</a>}
         {canOpenWith && (
           <button
             className="ghost"
@@ -749,6 +752,8 @@ export function SharedFileEditor({ path, projectId = null, onOpenPath, onChanged
 
       {!loaded ? (
         !error && <p className="empty">Ouverture…</p>
+      ) : drawio ? (
+        <DrawioView key={loaded.version} bytes={loaded.bytes} name={name} />
       ) : pdfUrl ? (
         <iframe className="shared-pdf" src={pdfUrl} title={`Aperçu de ${name}`} />
       ) : !kind ? (

@@ -63,6 +63,19 @@ describe('classement des pièces jointes pour l’aperçu', () => {
     expect(previewKind({ filename: 'budget.csv' })).toBe('text');
   });
 
+  test('les diagrammes draw.io se distinguent du texte XML et des exports en image', () => {
+    for (const filename of ['projet.drawio', 'Plan.DRAWIO.XML']) {
+      expect(previewKind({ filename, mime: 'text/xml' })).toBe('drawio');
+      expect(fileFamily(filename)).toBe('drawio');
+    }
+    for (const mime of ['application/x-drawio', 'application/vnd.jgraph.mxfile', 'application/vnd.diagramly+xml; charset=utf-8']) {
+      expect(previewKind({ filename: 'plan', mime })).toBe('drawio');
+    }
+    expect(previewKind({ filename: 'projet.xml' })).toBe('text');
+    expect(fileFamily('projet.xml')).toBe('text');
+    expect(previewKind({ filename: 'projet.drawio.png' })).toBe('image');
+  });
+
   test('les fichiers d’impression 3D sont classés « 3d »', () => {
     expect(previewKind({ filename: 'piece.3mf' })).toBe('3d');
     expect(previewKind({ filename: 'Pièce.3MF' })).toBe('3d');

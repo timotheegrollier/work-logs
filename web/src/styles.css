@@ -4889,6 +4889,112 @@ div.google-preserved {
   object-fit: contain;
   border-radius: 6px;
 }
+/* Diagrammes draw.io : mêmes commandes dans le partage et en pièce jointe. */
+.file-icon.is-drawio {
+  --file-color: var(--mark);
+}
+.viewer-dialog.is-drawio {
+  width: min(1380px, calc(100vw - 24px));
+  height: min(940px, calc(100dvh - 32px));
+}
+.viewer-body.viewer-drawio {
+  align-items: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+.viewer-drawio .viewer-notice {
+  max-width: none;
+  font-size: 12px;
+}
+.drawio-view {
+  flex: 1;
+  min-height: 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.shared-editor .drawio-view {
+  flex: 1 0 clamp(360px, 60dvh, 880px);
+}
+.drawio-view > small {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.drawio-tools, .drawio-zoom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.drawio-tools {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.drawio-tools select, .drawio-tools strong {
+  max-width: min(100%, 360px);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.drawio-tools strong {
+  padding: 0 6px;
+}
+.drawio-zoom {
+  margin-left: auto;
+}
+.drawio-zoom output {
+  min-width: 54px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.drawio-zoom .ghost {
+  min-height: 32px;
+}
+.drawio-zoom .ghost:not(:last-child) {
+  width: 34px;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0;
+}
+.drawio-viewport {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color-scheme: light;
+  background: #fff;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.drawio-viewport svg {
+  flex: none;
+  margin: auto;
+  font-family: Helvetica, Arial, sans-serif;
+}
+.drawio-viewport.is-zoomed {
+  cursor: grab;
+  user-select: none;
+}
+.drawio-viewport.is-zoomed:active {
+  cursor: grabbing;
+}
+@media (max-width: 600px) {
+  .drawio-zoom .ghost, .drawio-tools select {
+    min-height: 40px;
+  }
+  .drawio-tools select {
+    flex: 1 1 100%;
+  }
+  .drawio-zoom .ghost:not(:last-child) {
+    width: 40px;
+  }
+}
+
 .viewer-frame {
   width: 100%;
   height: 100%;

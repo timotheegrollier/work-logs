@@ -1,5 +1,17 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Lecture des diagrammes draw.io — 2026-12-14, en développement
+
+- Cliquer sur le nom d’un fichier `.drawio` ou `.drawio.xml` ouvre un aperçu local dans
+  les notes, les procédures, les fichiers de projet et le dossier partagé. Le lecteur
+  permet de changer de page, de zoomer, de se déplacer et de recadrer le schéma.
+- La lecture est simplifiée et conserve le fichier d’origine. Des formes personnalisées
+  et certains tracés peuvent différer. Les images externes restent désactivées.
+- `./scripts/check.sh` passe avec **2 485 tests** dont un échec attendu. Voir §107 des
+  décisions et `e2e/drawio.spec.ts`. Des essais complémentaires ont vérifié la lecture
+  d’une page XML puis d’une page compressée dans Electron et dans la PWA rechargée
+  hors ligne.
+
 ## Compléter lit le contexte et les images de la note — 2026-12-10, v0.107.0
 
 - **✨ IA › Compléter** (toute note, décision §106 révisant §42) envoie désormais, en plus

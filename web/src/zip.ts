@@ -137,7 +137,7 @@ async function pipe(data: Uint8Array, transform: TransformStream<Uint8Array, Uin
   return out;
 }
 
-const inflate = (data: Uint8Array, limit: number) =>
+export const inflate = (data: Uint8Array, limit: number) =>
   pipe(data, new DecompressionStream('deflate-raw') as unknown as TransformStream<Uint8Array, Uint8Array>, limit);
 const deflate = (data: Uint8Array) =>
   pipe(data, new CompressionStream('deflate-raw') as unknown as TransformStream<Uint8Array, Uint8Array>, Number.MAX_SAFE_INTEGER);

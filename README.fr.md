@@ -82,6 +82,7 @@ http://localhost:8410. Application desktop : `npm run desktop`.
 | **Imprimer** (ou `Ctrl+P`) | sort l'entrée seule, mise en page propre, prête pour un PDF |
 | 📎 **Joindre un fichier** | attache un document à l'entrée ouverte |
 | 👁 **Aperçu** | lit le fichier dans WorkLogs (image, PDF, texte) sans le télécharger |
+| Cliquer sur un fichier **.drawio** joint ou partagé | affiche le diagramme en lecture seule. Choisis la page, zoome avec **+** et **−**, fais glisser le dessin ou clique sur **Ajuster** pour le recadrer |
 | Taper + `Entrée` dans « Nouvelle tâche » | crée et ouvre une note de tâche, visible aussi dans la colonne À faire |
 | Cocher une carte · la glisser | la termine · la change de colonne |
 | Clic sur un projet | filtre **le journal et les tâches** en même temps |

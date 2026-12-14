@@ -4434,3 +4434,25 @@ transmission au modèle qui lit les images, simple nom chez Groq texte),
 `App.writing.test.tsx` (note de tâche : capture jointe et document lié dans la demande,
 étapes et prompt appliqués après relecture), `ai-efficiency.test.ts`. Le service IA est
 simulé : la qualité réelle se juge avec la recette §14 de `04-RECETTES.md`.
+
+## 107. Lire un diagramme draw.io dans WorkLogs — 2026-12-14
+
+Le lecteur `DrawioView` reçoit les mêmes octets que le téléchargement. `FileViewer`
+utilise `readAttachmentBlob` pour retrouver une pièce jointe locale ou la récupérer
+depuis Drive. `SharedFileEditor` utilise la version chargée du partage sans prendre
+de verrou d’écriture. Le nom du fichier ouvre l’aperçu à la demande. Le dialogue
+reste accessible quand la fenêtre passe en disposition téléphone.
+
+- Le [format draw.io](https://www.drawio.com/docs/reference/file-format/) permet des
+  pages XML ou compressées. `drawio.ts` décompresse seulement la page demandée avec
+  la lecture bornée de `zip.ts`. Un fichier de plus de 16 Mo, une page décompressée
+  au-delà de 16 Mo, plus de 256 pages ou plus de 10 000 cellules par page dépassent
+  les limites de l’aperçu.
+- React dessine un SVG à partir des coordonnées, des formes usuelles et des
+  liaisons. Chaque libellé est rendu en texte simple. Seules les images matricielles
+  intégrées sont affichées. Les liens, les ressources externes et les scripts du
+  fichier restent inactifs. La présentation de formes spécialisées et le routage
+  des connecteurs sont approximatifs. L’original reste téléchargeable.
+- Les tests couvrent les coordonnées relatives, les pages compressées, la lecture
+  partielle d’un document abîmé, les styles et images externes, les limites de
+  décompression, les gestes sur ordinateur et téléphone et l’intégrité du fichier.

@@ -4,7 +4,7 @@
  * classement se fait sur l'extension **et** le type MIME, car un fichier
  * déposé par glisser-déposer peut arriver sans type.
  */
-export type PreviewKind = 'image' | 'pdf' | 'text' | 'docx' | 'sheet' | '3d' | 'other';
+export type PreviewKind = 'image' | 'pdf' | 'text' | 'docx' | 'sheet' | '3d' | 'drawio' | 'other';
 
 /** Fichiers d'impression 3D / modélisation rendus dans une vue 3D (`ThreeDView`). */
 export const THREE_D_EXTENSIONS = ['3mf', 'stl', 'obj'];
@@ -25,9 +25,14 @@ export const extensionOf = (filename: string): string => {
 
 export const is3dFile = (filename: string): boolean => THREE_D_EXTENSIONS.includes(extensionOf(filename));
 
+// Les exports XML de draw.io se distinguent des fichiers XML ordinaires par leur double extension.
+const drawioName = (filename: string) => /\.drawio(?:\.xml)?$/i.test(filename.trim());
+const DRAWIO_MIME = /^application\/(?:(?:x-|vnd\.)?(?:drawio|diagramly)|vnd\.jgraph\.mxfile)(?:\+xml)?(?:\s*;|$)/;
+
 export function previewKind(file: { filename: string; mime?: string }): PreviewKind {
   const ext = extensionOf(file.filename);
   const mime = (file.mime || '').toLowerCase();
+  if (drawioName(file.filename) || DRAWIO_MIME.test(mime)) return 'drawio';
   if (THREE_D_EXTENSIONS.includes(ext) || /^model\/(3mf|stl|obj)$|^application\/vnd\.ms-pki\.stl$/.test(mime)) return '3d';
   if (SHEET_EXT.includes(ext) || /spreadsheet|ms-excel|opendocument\.spreadsheet/.test(mime)) return 'sheet';
   if (ext === 'pdf' || mime === 'application/pdf') return 'pdf';
@@ -39,7 +44,7 @@ export function previewKind(file: { filename: string; mime?: string }): PreviewK
 }
 
 /** Famille d'un fichier pour son pictogramme (`FileIcon`), d'après sa seule extension. */
-export type FileFamily = 'word' | 'excel' | 'powerpoint' | 'pdf' | 'image' | 'text' | 'archive' | '3d' | 'other';
+export type FileFamily = 'word' | 'excel' | 'powerpoint' | 'pdf' | 'image' | 'text' | 'archive' | '3d' | 'drawio' | 'other';
 
 // Le texte d'abord : les familles suivantes priment (un CSV est un tableau, pas une note).
 const FAMILY_EXT: [FileFamily, string[]][] = [
@@ -54,7 +59,8 @@ const FAMILY_EXT: [FileFamily, string[]][] = [
 ];
 const FAMILIES = new Map(FAMILY_EXT.flatMap(([family, exts]) => exts.map((ext) => [ext, family] as const)));
 
-export const fileFamily = (filename: string): FileFamily => FAMILIES.get(extensionOf(filename)) ?? 'other';
+export const fileFamily = (filename: string): FileFamily =>
+  drawioName(filename) ? 'drawio' : FAMILIES.get(extensionOf(filename)) ?? 'other';
 
 /**
  * Ce sont bien les octets d'un PDF : l'en-tête `%PDF-` dans le premier Ko (la

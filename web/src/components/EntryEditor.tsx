@@ -8,6 +8,7 @@ import { toBase64 } from '../docx-preview';
 import { checklistProgress, insertCodeFence, renderAiProposal, renderMarkdown, toggleChecklistItem } from '../markdown';
 import { markdownToRich, richToMarkdown } from '../rich-markdown';
 import { deleteAttachmentQuestion, downloadAttachment, readAttachmentBlob } from '../attachment-download';
+import { previewKind } from '../file-preview';
 import { Autosave } from '../autosave';
 import { DocumentTabs } from './DocumentTabs';
 import { projectSharedDirs } from '../shared-links';
@@ -1374,17 +1375,18 @@ export function EntryEditor({
         {attachments.length > 0 && <ul className="entry-file-list">
           {attachments.map((file) => {
             const sheet = ['xlsx', 'xlsm', 'ods', 'csv', 'tsv'].includes(file.filename.split('.').pop()?.toLowerCase() ?? '');
+            const drawio = previewKind(file) === 'drawio';
             return <li className="entry-file" key={file.id}>
               <FileIcon name={file.filename} />
               <div className="entry-file-body">
                 <a
                   className="entry-file-name"
                   href={api.fileUrl(file.stored)}
-                  title={sheet ? 'Tableur : ouvre l’aperçu pour l’écrire' : file.filename}
+                  title={drawio ? 'Afficher le diagramme draw.io' : sheet ? 'Tableur : ouvre l’aperçu pour l’écrire' : file.filename}
                   onClick={(event) => {
                     event.preventDefault();
                     setError('');
-                    if (sheet) setPreviewing(file);
+                    if (sheet || drawio) setPreviewing(file);
                     else void downloadAttachment(file).catch((e: Error) => setError(e.message));
                   }}
                 >

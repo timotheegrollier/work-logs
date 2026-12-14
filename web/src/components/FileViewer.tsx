@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { api, formatSize, type Attachment } from '../lib';
 import { downloadAttachment, driveViewUrl, openAttachmentWith, readAttachmentBlob } from '../attachment-download';
 import { extensionOf, previewKind, previewNotice } from '../file-preview';
 import type { FileEditorHandle } from '../file-formats';
 import { DocxView } from './DocxView';
 import { ThreeDView } from './ThreeDView';
+import { DrawioView } from './DrawioView';
 import { FileIcon } from './FileIcon';
 import { XlsxFileEditor } from './XlsxFileEditor';
 import { ODSFileEditor } from './ODSFileEditor';
@@ -37,6 +39,7 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
     || ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.oasis.opendocument.spreadsheet'].includes(file.mime ?? '')
   )) || (kind === 'text' && delimited);
   const inline = spreadsheet && inlineSpreadsheet;
+  const needsBytes = spreadsheet || kind === 'drawio';
   const editorRef = useRef<FileEditorHandle | null>(null);
   const savingRef = useRef(false);
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
@@ -114,7 +117,7 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
   }, [inline]);
 
   useEffect(() => {
-    if (!spreadsheet) return;
+    if (!needsBytes) return;
     let alive = true;
     setBytes(null);
     setError('');
@@ -122,7 +125,7 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
       if (alive) setBytes(new Uint8Array(content));
     }, (cause: Error) => { if (alive) setError(cause.message); });
     return () => { alive = false; };
-  }, [spreadsheet, file]);
+  }, [needsBytes, file]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -206,7 +209,7 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
       </div>
   );
   const body = (
-    <div className={'viewer-body' + (spreadsheet ? ' viewer-workbook' : '')}>
+    <div className={'viewer-body' + (spreadsheet ? ' viewer-workbook' : kind === 'drawio' ? ' viewer-drawio' : '')}>
         {fetchError && <p className="error" role="alert">{fetchError}</p>}
         {notice && <p className="viewer-notice" role="status">{notice}</p>}
         {error && (kind !== 'text' || spreadsheet) && <p className="error" role="alert">{error}</p>}
@@ -215,6 +218,9 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
         {kind === 'pdf' && <iframe className="viewer-frame" src={url} title={file.filename} />}
         {kind === 'docx' && <DocxView url={url} filename={file.filename} />}
         {kind === '3d' && <ThreeDView file={file} />}
+        {kind === 'drawio' && (bytes
+          ? <DrawioView bytes={bytes} name={file.filename} />
+          : !error && <p>Lecture du diagramme…</p>)}
         {spreadsheet && (bytes
           ? delimited
             ? <CsvFileEditor key={editorVersion} name={file.filename} bytes={bytes} initialDraft={null}
@@ -246,14 +252,15 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
         )}
     </div>
   );
-  return inline ? (
+  if (inline) return (
     <section className="workbook-panel" aria-label={`Édition de ${file.filename}`} onKeyDown={onKeyDown}>
       {heading}
       {body}
     </section>
-  ) : (
+  );
+  const dialog = (
     <dialog
-      className={'viewer-dialog' + (spreadsheet ? ' is-workbook' : '')}
+      className={'viewer-dialog' + (spreadsheet ? ' is-workbook' : kind === 'drawio' ? ' is-drawio' : '')}
       aria-label={`Aperçu de ${file.filename}`}
       aria-modal="true"
       ref={dialogRef}
@@ -265,4 +272,6 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
       {body}
     </dialog>
   );
+  // Le passage au format mobile peut masquer le panneau contenant la pièce jointe.
+  return kind === 'drawio' ? createPortal(dialog, document.body) : dialog;
 }

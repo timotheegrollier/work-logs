@@ -985,7 +985,7 @@ export function SharedFolder({ active, projectId, projects, procedures, selected
                             </button>
                           ) : (
                             <button
-                              className={'shared-file shared-search-hit' + (result.path === selectedPath ? ' is-selected' : '') + (editorKind(result.ext) ? '' : ' is-foreign')}
+                              className={'shared-file shared-search-hit' + (result.path === selectedPath ? ' is-selected' : '') + (opensInApp(result) ? '' : ' is-foreign')}
                               aria-label={`Ouvrir ${result.path}`}
                               onClick={() => onOpen(result.path)}
                             >
@@ -1037,14 +1037,17 @@ function DownloadButton({ name, disabled, onClick }: { name: string; disabled: b
     aria-label={`Télécharger ${name} sur cet appareil`} title="Télécharger sur cet appareil" onClick={onClick}>↓</button>;
 }
 
+// Même indication dans l’arbre et la recherche, y compris pour les aperçus en lecture seule.
+function opensInApp({ name, ext }: Pick<SharedEntry, 'name' | 'ext'>): boolean {
+  return Boolean(editorKind(ext)) || ['pdf', 'image', 'drawio'].includes(previewKind({ filename: name }));
+}
+
 function FileRow({ entry, selected, disabled, onOpen, onDownload, onDelete }: { entry: SharedEntry; selected: boolean; disabled: boolean; onOpen: (path: string) => void; onDownload: (path: string) => void; onDelete: (entry: SharedEntry) => void }) {
   const badges = badgesFor(entry);
-  // Grisé : WorkLogs ne l'ouvre pas lui-même. Un PDF ou une image se voit sur place, sans être modifiable.
-  const opens = Boolean(editorKind(entry.ext)) || entry.ext === 'pdf' || previewKind({ filename: entry.name }) === 'image';
   return (
     <li className="shared-file-row">
       <button
-        className={'shared-file' + (selected ? ' is-selected' : '') + (opens && !entry.unavailable ? '' : ' is-foreign')}
+        className={'shared-file' + (selected ? ' is-selected' : '') + (opensInApp(entry) && !entry.unavailable ? '' : ' is-foreign')}
         aria-current={selected ? 'true' : undefined}
         aria-label={`Ouvrir ${entry.name}${badges.length ? ` — ${badges.map((badge) => badge.label).join(', ')}` : ''}${entry.unavailable ? ' — pas gardé sur cet ordinateur, attends le retour du partage' : ''}`}
         title={entry.unavailable ? 'Hors ligne : ce fichier n’est pas gardé sur cet ordinateur.' : undefined}
