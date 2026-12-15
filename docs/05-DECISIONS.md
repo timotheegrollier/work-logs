@@ -4543,3 +4543,48 @@ absent pour certaines clés).
   au lieu de retenter après une seconde fixe au milieu de la pointe.
 - Tests : `ai-suggest.test.ts` (chaîne à trois modèles et comptes d’appels associés, délai
   dépassé nommé sans « surchargé », attente `Retry-After` mesurée sur le dernier essai).
+
+## 111. Assistant : texte simple par défaut, narration d’agent — 2026-12-15
+
+Retour d’usage : les réponses sont trop longues et mises en forme (étapes numérotées, plans,
+vérifications) même pour une question simple, et le retour pendant le calcul ressemble à un
+libellé d’outil plutôt qu’à un agent. La consigne de réponse (`REPLY_PROMPT`) change sans
+toucher au protocole ni aux actions, toujours proposées une à une :
+
+- Réponse en texte simple par défaut : paragraphes courts, sans titres Markdown ni tableaux,
+  sans gras systématique ; la longueur suit la demande (une question simple, une réponse
+  simple) ; une liste sert à énumérer ou à ordonner des étapes successives seulement.
+- La démarche n’est plus déroulée d’office (l’ancienne consigne commune poussait « par quoi
+  commencer, ordonner, vérifier » partout dans le chat) : quand une suite compte, le prochain
+  geste concret et sa vérification, en une phrase chacun. Les empêchements d’une création
+  (cases, formats de liste) restent dans la consigne d’action, inchangés.
+- Le feedback devient une narration à la première personne calée sur les vrais sous-étapes :
+  « Je lis… », « Je cherche « … »… », « J’analyse… », « Je lie/Je lis le fichier partagé… »,
+  et « Je prépare ta réponse… » avant chaque appel au modèle (ainsi que « Je corrige la forme
+  de la réponse… » lors de la réparation JSON). L’aperçu du texte en cours, quand le
+  fournisseur diffuse le flux, reste le retour principal pendant la génération.
+- Tests : `ai-chat.test.ts` (consigne simplifiée, séquence d’activité renommée et complétée),
+  `e2e/ai-chat.spec.ts` (séquence affichée dans « Étapes de l’assistant »).
+
+## 112. Flèche draw.io : couleur réglable et branche depuis le carrefour — 2026-12-15
+
+Retours d’usage : une flèche créée est bleue sans moyen de la recolorer (§108 écrivait
+`#6C8EBF`), et ajouter une branche à une flèche qui se divise déjà en deux est impossible
+ou compliqué.
+
+- La couleur du trait d’une liaison se règle dans son panneau (« Couleur de la flèche »,
+  jeton `strokeColor`) comme le fond et la bordure des formes. Les nouvelles liaisons
+  partent d’un gris neutre (`#4B5563`) ; le liseré bleu épais reste le surlignage de
+  sélection, pas la couleur du trait.
+- Depuis le panneau d’une flèche existante, « Origine de la branche » (Départ ou Arrivée —
+  le carrefour quand la flèche y arrive puis se divise) et « Forme de branchement » créent
+  une flèche de ce point vers la forme choisie, avec les mêmes ancres réparties et voies
+  parallèles que « Relier à » (§109) : pas besoin de retrouver le carrefour au milieu du
+  schéma. La forme de départ garde son panneau « Relier à » pour le même geste.
+- Un carrefour minuscule ou sans forme rendue (ellipse de quelques pixels, forme `text`)
+  reçoit en édition un point visible et une zone de clic élargie ; il reste sélectionnable
+  et déplaçable comme toute forme.
+- Tests : `drawio-edit.test.ts` (couleur écrite dans le fichier), `DrawioFileEditor.test.tsx`
+  (couleur au panneau, branche depuis l’arrivée, jonction minuscule sélectionnable),
+  `e2e/drawio.spec.ts` (branche enregistrée dans la copie, défaut neutre des nouvelles
+  flèches).

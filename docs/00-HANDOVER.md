@@ -1,16 +1,27 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
-## Assistant : fini le « surchargé » à tort — 2026-12-15, v0.110.1
+## Assistant plus simple, flèches draw.io réglables — 2026-12-15, v0.111.0
 
-- Le message « Modèle IA surchargé » ne vient pas du service gratuit WorkLogs (lequel dit
-  « momentanément indisponible ») : il signale sur Gemini personnel soit une vraie pointe
-  503, soit un délai dépassé étiqueté à tort, soit un 503 du modèle choisi suivi d’un 404
-  du seul secours.
-- Un délai dépassé s’affiche désormais « Le modèle IA n’a pas répondu à temps… » ; la
-  chaîne Gemini gagne `gemini-3.1-flash-lite` avant `gemini-flash-latest` (absent pour une
-  clé → sauté) ; le dernier essai honore le `Retry-After` d’un 503 (plafond 5 s) au lieu de
-  retenter après 1 s dans la pointe. Voir §110 des décisions.
-- `./scripts/check.sh` passe avec **2 508 tests** dont un échec attendu.
+- **Assistant (§111).** Les réponses partent en texte simple et court par défaut :
+  paragraphes courts, ni titres ni tableaux ni gras systématique, listes seulement pour
+  énumérer ou ordonner, et le prochain geste en une phrase au lieu d’un plan déroulé. Le
+  feedback devient une narration d’agent à la première personne (« Je lis… », « Je cherche
+  « … »… », « J’analyse… », « Je prépare ta réponse… » avant chaque appel) ; l’aperçu du
+  texte en cours reste celui du flux quand le fournisseur le diffuse.
+- **Gemini (§110).** Fini le « Modèle IA surchargé » pour un simple délai dépassé : il
+  s’affiche « Le modèle IA n’a pas répondu à temps… ». La chaîne de secours gagne
+  `gemini-3.1-flash-lite` avant `gemini-flash-latest` (absent pour une clé → sauté) et le
+  dernier essai honore le `Retry-After` d’un 503 (plafond 5 s). Le service gratuit WorkLogs
+  ne produisait pas ce message : il dit « momentanément indisponible ».
+- **Draw.io (§112).** La couleur d’une flèche se règle dans son panneau (« Couleur de la
+  flèche ») ; les nouvelles flèches partent d’un gris neutre au lieu du bleu (§108), le
+  bleu épais restant le surlignage de sélection. Depuis une flèche existante, « Ajouter la
+  branche » crée une flèche depuis son départ **ou son arrivée** (le carrefour d’une
+  division existante) vers la forme choisie, ancres réparties incluses ; les jonctions
+  minuscules ou invisibles ont un point visible et une zone de clic élargie en édition.
+- `./scripts/check.sh` passe avec **2 509 tests** dont un échec attendu. Tests :
+  `ai-suggest.test.ts`, `ai-chat.test.ts`, `drawio-edit.test.ts`,
+  `DrawioFileEditor.test.tsx`, `e2e/ai-chat.spec.ts`, `e2e/drawio.spec.ts`.
 
 ## Flèches draw.io réglables : sens, pointes, trajet — 2026-12-15, v0.110.0
 
