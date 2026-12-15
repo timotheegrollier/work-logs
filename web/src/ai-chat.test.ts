@@ -761,9 +761,10 @@ describe('lecture locale et classement', () => {
     expect(system(calls[0])).toContain('Commence par la réponse concrète');
     expect(system(calls[0])).toContain('Appuie les faits sur les données lues');
     expect(system(calls[0])).toContain('une échéance ou une priorité ne prouve aucun prérequis technique');
-    expect(system(calls[0])).toContain('indique par quoi commencer, ordonne les étapes et donne une vérification observable');
+    expect(system(calls[0])).toContain('dis le prochain geste concret et comment le vérifier');
     expect(system(calls[0])).toContain('S’il manque un choix décisif, avance sur ce qui est certain et pose une seule « question »');
-    expect(system(calls[0])).toContain('Markdown aéré sans HTML ni images');
+    expect(system(calls[0])).toContain('en texte simple : paragraphes courts, sans titres Markdown');
+    expect(system(calls[0])).toContain('une question simple reçoit une réponse simple');
     expect(system(calls[0])).toContain('Donne aux tâches le résultat attendu et des cases « - [ ] »');
     expect(system(calls[0])).toContain('"checklist_updates":[{"n":1,"checked":true}]');
     expect(system(calls[0])).toContain('{"reply":"…","agent_prompt":"…","show_tasks":[n]');
@@ -956,12 +957,14 @@ describe('appels au modèle', () => {
     expect(system(calls[0])).not.toContain('interdit');
     expect(system(calls[1])).toContain('« search » est interdit');
     expect(progress.mock.calls.map(([label]) => label)).toEqual([
-      'Lecture de tes tâches, documents et projets…',
-      'Analyse de ta demande…',
-      'Recherche de « vanne », « fuite », « joint » dans les tâches et les notes…',
+      'Je lis tes tâches, documents et projets…',
+      'J’analyse ta demande…',
+      'Je prépare ta réponse…',
+      'Je cherche « vanne », « fuite », « joint » dans tes tâches et tes notes…',
       '2 éléments trouvés pour « vanne », « fuite », « joint ».',
-      'Analyse des résultats trouvés…',
-      'Vérification des changements proposés…',
+      'J’analyse les résultats trouvés…',
+      'Je prépare ta réponse…',
+      'Je vérifie les changements proposés…',
       '1 action proposée : « Purger la vanne » : statut → En cours',
     ]);
     expect(answer.reply).toBe('Trouvé.');
@@ -1106,7 +1109,7 @@ describe('réponse du modèle', () => {
     expect(system(calls[1])).toContain('S’il manque un choix décisif, avance sur ce qui est certain et pose une seule « question »');
     expect(system(calls[1])).toContain('avec 2 à');
     expect(system(calls[1])).toContain('Si la cible ou le changement reste ambigu, pose la question avant toute action.');
-    expect(system(calls[1])).toContain('indique par quoi commencer, ordonne les étapes et donne une vérification observable');
+    expect(system(calls[1])).toContain('dis le prochain geste concret et comment le vérifier');
     expect(system(calls[1])).toContain('reprends le dernier point utile ; la demande actuelle prime. Salutations et remerciements : réponds simplement.');
     expect(system(calls[1])).toContain('Si une demande de suivi (« alors ? ») n’a pas de sujet dans l’échange, fais le point à partir de la note ouverte et des tâches en cours');
     expect(system(calls[1])).toContain('checklist → cases « - [ ] »');

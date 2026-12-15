@@ -937,11 +937,13 @@ test('une note ouverte révisée depuis l’assistant affiche son nouveau texte 
     expect(prompts[1]).toContain('Détail après l’extrait.');
     await chat.getByText('Étapes de l’assistant', { exact: true }).click();
     await expect(chat.locator('.ai-chat-activity li')).toHaveText([
-      'Lecture de tes tâches, documents et projets…',
-      'Analyse de ta demande…',
-      'Lecture de « Vérification du filtre »…',
-      'Analyse des résultats trouvés…',
-      'Vérification des changements proposés…',
+      'Je lis tes tâches, documents et projets…',
+      'J’analyse ta demande…',
+      'Je prépare ta réponse…',
+      'Je lis « Vérification du filtre »…',
+      'J’analyse les résultats trouvés…',
+      'Je prépare ta réponse…',
+      'Je vérifie les changements proposés…',
       /^1 action proposée : /,
     ]);
     await chat.getByText('Relire le texte proposé', { exact: true }).click();
@@ -960,7 +962,7 @@ test('une note ouverte révisée depuis l’assistant affiche son nouveau texte 
     await page.reload();
     await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
     await chat.getByText('Étapes de l’assistant', { exact: true }).click();
-    await expect(chat.getByText('Lecture de « Vérification du filtre »…', { exact: true })).toBeVisible();
+    await expect(chat.getByText('Je lis « Vérification du filtre »…', { exact: true })).toBeVisible();
   } finally {
     await cleanProject(page, request, project.id);
   }
