@@ -1,5 +1,17 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Assistant : fini le « surchargé » à tort — 2026-12-15, v0.110.1
+
+- Le message « Modèle IA surchargé » ne vient pas du service gratuit WorkLogs (lequel dit
+  « momentanément indisponible ») : il signale sur Gemini personnel soit une vraie pointe
+  503, soit un délai dépassé étiqueté à tort, soit un 503 du modèle choisi suivi d’un 404
+  du seul secours.
+- Un délai dépassé s’affiche désormais « Le modèle IA n’a pas répondu à temps… » ; la
+  chaîne Gemini gagne `gemini-3.1-flash-lite` avant `gemini-flash-latest` (absent pour une
+  clé → sauté) ; le dernier essai honore le `Retry-After` d’un 503 (plafond 5 s) au lieu de
+  retenter après 1 s dans la pointe. Voir §110 des décisions.
+- `./scripts/check.sh` passe avec **2 508 tests** dont un échec attendu.
+
 ## Flèches draw.io réglables : sens, pointes, trajet — 2026-12-15, v0.110.0
 
 - Une liaison sélectionnée se **retourne** (Inverser le sens), ses pointes de départ et

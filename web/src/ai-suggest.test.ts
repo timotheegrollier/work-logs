@@ -844,7 +844,7 @@ describe('OpenRouter gratuit explicite', () => {
         ok: true, status: 200, json: () => hangUntilAborted(_url, init),
       }) as Response);
       vi.stubGlobal('fetch', fetch);
-      const answer = expect(suggestSubtasks(free, 'Dossier', { timeoutMs: 500 })).rejects.toThrow(/surchargé/);
+      const answer = expect(suggestSubtasks(free, 'Dossier', { timeoutMs: 500 })).rejects.toThrow(/pas répondu à temps/);
       await vi.advanceTimersByTimeAsync(500);
       await answer;
       expect(fetch).toHaveBeenCalledTimes(1);
@@ -1424,11 +1424,11 @@ describe('modèle saturé', () => {
     expect(fetch.mock.calls.map(modelOf)).toEqual(['gemini-3.5-flash-lite', GEMINI_FALLBACK_MODELS[0]]);
   });
 
-  test('une pointe 503 passe au seul secours gratuit autorisé', async () => {
+  test('une pointe 503 passe au secours gratuit suivant', async () => {
     const fetch = vi.fn().mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(aiResponse('## Propre'));
     vi.stubGlobal('fetch', fetch);
     expect(await proofreadEntry(gemini, 'Titre', 'brouillon', { timeoutMs: 600 })).toBe('## Propre');
-    expect(fetch.mock.calls.map(modelOf)).toEqual(['gemini-3.5-flash-lite', 'gemini-flash-latest']);
+    expect(fetch.mock.calls.map(modelOf)).toEqual(['gemini-3.5-flash-lite', GEMINI_FALLBACK_MODELS[0]]);
   });
 
   test('un secours absent pour cette clé (404) ne masque pas la panne du modèle choisi', async () => {
@@ -1436,8 +1436,8 @@ describe('modèle saturé', () => {
     const fetch = vi.fn().mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(gone).mockResolvedValueOnce(aiResponse('Relire'));
     vi.stubGlobal('fetch', fetch);
     expect(await suggestSubtasks(gemini, 'T')).toBe('Relire');
-    expect(fetch.mock.calls.map(modelOf)).toEqual(['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-3.5-flash-lite']);
-    fetch.mockReset().mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(gone).mockResolvedValueOnce(aiResponse('x', 503));
+    expect(fetch.mock.calls.map(modelOf)).toEqual(['gemini-3.5-flash-lite', ...GEMINI_FALLBACK_MODELS]);
+    fetch.mockReset().mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(gone).mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(aiResponse('x', 503));
     await expect(suggestSubtasks(gemini, 'T')).rejects.toThrow(/surchargé/);
   });
 
@@ -1452,17 +1452,31 @@ describe('modèle saturé', () => {
   test('une pointe 5xx persistante bénéficie d’un seul nouvel essai final', async () => {
     const fetch = vi.fn(async () => aiResponse('x', 503));
     vi.stubGlobal('fetch', fetch);
-    fetch.mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(aiResponse('x', 503))
+    fetch.mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(aiResponse('x', 503))
       .mockResolvedValueOnce(aiResponse('Relire'));
     expect(await suggestSubtasks(gemini, 'T')).toBe('Relire');
-    expect(fetch.mock.calls.map(modelOf)).toEqual(['gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-3.5-flash-lite']);
+    expect(fetch.mock.calls.map(modelOf)).toEqual(['gemini-3.5-flash-lite', ...GEMINI_FALLBACK_MODELS, 'gemini-3.5-flash-lite']);
+  });
+
+  test('un 503 avec Retry-After : le dernier essai attend le délai demandé', async () => {
+    const saturé = {
+      ok: false, status: 503,
+      headers: { get: (name: string) => name === 'Retry-After' ? '2' : null },
+      json: async () => ({}),
+    } as Response;
+    const fetch = vi.fn(async () => saturé);
+    vi.stubGlobal('fetch', fetch);
+    const started = Date.now();
+    await expect(suggestSubtasks(gemini, 'T')).rejects.toThrow(/surchargé/);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1900);
+    expect(fetch.mock.calls.map(modelOf)).toEqual([...new Set([gemini.model, ...GEMINI_FALLBACK_MODELS]), gemini.model]);
   });
 
   test('budget total borné : des modèles qui traînent ne font pas attendre indéfiniment', async () => {
     const fetch = vi.fn(hang);
     vi.stubGlobal('fetch', fetch);
     const started = Date.now();
-    await expect(suggestSubtasks(gemini, 'T', { timeoutMs: 300 })).rejects.toThrow(/surchargé/);
+    await expect(suggestSubtasks(gemini, 'T', { timeoutMs: 300 })).rejects.toThrow(/pas répondu à temps/);
     // 1,5 × le délai, à la marge du minuteur près.
     expect(Date.now() - started).toBeLessThan(600);
     expect(fetch.mock.calls.length).toBeLessThan(3);
@@ -1521,11 +1535,13 @@ describe('modèle saturé', () => {
     await expect(suggestSubtasks(gemini, 'T')).rejects.toThrow(/surchargé/);
   });
 
-  test('délai dépassé sans secours : « surchargé », plus « hors ligne »', async () => {
+  test('délai dépassé sans secours : « pas répondu », ni « surchargé » ni « hors ligne »', async () => {
     vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
       init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
     })));
-    await expect(suggestSubtasks(settings, 'T', { timeoutMs: 50 })).rejects.toThrow(/surchargé/);
+    const failure = await suggestSubtasks(settings, 'T', { timeoutMs: 50 }).catch((error: unknown) => error) as Error;
+    expect(failure.message).toMatch(/pas répondu à temps/);
+    expect(failure.message).not.toMatch(/surchargé/);
   });
 
 });
@@ -1890,7 +1906,7 @@ describe('plafond quotidien et comptage', () => {
   test('délai dépassé ou Arrêter après l’envoi : une requête, estimée sur l’entrée seule', async () => {
     const fetch = vi.fn(hangUntilAborted);
     vi.stubGlobal('fetch', fetch);
-    await expect(suggestSubtasks(settings, 'T', { timeoutMs: 20 })).rejects.toThrow(/surchargé/);
+    await expect(suggestSubtasks(settings, 'T', { timeoutMs: 20 })).rejects.toThrow(/pas répondu à temps/);
     const tokens = estimateTokens(inputOf(fetch.mock.calls[0]));
     expect(readAiUsage()).toMatchObject({ requests: 1, tokens });
     const controller = new AbortController();
@@ -1917,8 +1933,8 @@ describe('plafond quotidien et comptage', () => {
 describe('chaîne de modèles et paramètres Gemini', () => {
   const gemini = geminiOn('gemini-3.5-flash-lite');
 
-  test('la chaîne de secours reste limitée au modèle gratuit Gemini retenu', () => {
-    expect(GEMINI_FALLBACK_MODELS).toEqual(['gemini-flash-latest']);
+  test('la chaîne de secours reste limitée aux modèles gratuits Gemini retenus', () => {
+    expect(GEMINI_FALLBACK_MODELS).toEqual(['gemini-3.1-flash-lite', 'gemini-flash-latest']);
   });
 
   test('suivi automatique : deux modèles au plus, même tous saturés', async () => {
@@ -1954,7 +1970,7 @@ describe('chaîne de modèles et paramètres Gemini', () => {
       await vi.advanceTimersByTimeAsync(40_000);
       const failure = await pending;
       expect(failure).toBeInstanceOf(AiError);
-      expect((failure as AiError).message).toMatch(/surchargé/);
+      expect((failure as AiError).message).toMatch(/pas répondu à temps/);
       expect(fetch).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
@@ -2079,7 +2095,7 @@ describe('chaîne de modèles et paramètres Gemini', () => {
     let fetch = vi.fn().mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(aiResponse('x', 429)).mockResolvedValue(aiResponse('x', 503));
     vi.stubGlobal('fetch', fetch);
     await expect(suggestSubtasks(gemini, 'T')).rejects.toThrow(quotaMessage());
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
     fetch = vi.fn().mockResolvedValueOnce(aiResponse('x', 429)).mockResolvedValue(aiResponse('x', 404));
     vi.stubGlobal('fetch', fetch);
     await expect(suggestSubtasks(gemini, 'T')).rejects.toThrow(quotaMessage());
@@ -2120,7 +2136,7 @@ describe('chaîne de modèles et paramètres Gemini', () => {
     let fetch = vi.fn().mockResolvedValueOnce(blocked()).mockResolvedValue(aiResponse('x', 503));
     vi.stubGlobal('fetch', fetch);
     await expect(proofreadEntry(gemini, 'T', 'texte')).rejects.toThrow(blockedMessage);
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
     fetch = vi.fn().mockResolvedValueOnce(blocked()).mockResolvedValue(aiResponse('x', 404));
     vi.stubGlobal('fetch', fetch);
     await expect(proofreadEntry(gemini, 'T', 'texte')).rejects.toThrow(blockedMessage);
@@ -2139,10 +2155,10 @@ describe('chaîne de modèles et paramètres Gemini', () => {
   });
 
   test('un quota du fournisseur sur le modèle de secours est rapporté sans compter l’appel', async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(aiResponse('x', 429));
+    const fetch = vi.fn().mockResolvedValueOnce(aiResponse('x', 503)).mockResolvedValueOnce(aiResponse('x', 429)).mockResolvedValueOnce(aiResponse('x', 503));
     vi.stubGlobal('fetch', fetch);
     await expect(suggestSubtasks(gemini, 'T')).rejects.toThrow(quotaMessage());
-    expect(fetch.mock.calls.map(modelOf)).toEqual(['gemini-3.5-flash-lite', 'gemini-flash-latest']);
+    expect(fetch.mock.calls.map(modelOf)).toEqual(['gemini-3.5-flash-lite', ...GEMINI_FALLBACK_MODELS]);
     expect(readAiUsage().requests).toBe(0);
   });
 

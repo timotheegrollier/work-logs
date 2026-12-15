@@ -4521,3 +4521,25 @@ liaisons sans extrémité gardent leur trajet d’origine.
   pointes, points écrits/retirés, voie parallèle et ancre d’éventail à la création),
   `DrawioFileEditor.test.tsx` (retournement et pointes au panneau, ajout/glisser/retrait de
   point), `e2e/drawio.spec.ts` (mêmes gestes sur le fichier enregistré en copie).
+
+## 110. « Modèle IA surchargé » à tort sur les délais — 2026-12-15
+
+Retour d’usage : l’assistant affiche « Modèle IA surchargé chez le fournisseur » alors qu’un
+réessai manuel passe (service Gemini personnel, `gemini-3.5-flash-lite`). Diagnostic : le
+service gratuit WorkLogs ne produit jamais ce texte (son chemin dit « momentanément
+indisponible ») ; côté Gemini, deux causes se confondaient sous le même message — une vraie
+pointe 503 de Google, et un délai dépassé (notre tranche d’essai interrompait une génération
+qui traînait, ou un 503 du modèle choisi suivi d’un 404 du seul secours `gemini-flash-latest`,
+absent pour certaines clés).
+
+- Un délai dépassé se nomme désormais « Le modèle IA n’a pas répondu à temps… », sans être
+  compté « saturé » dans la chaîne : s’il est le dernier échec, c’est lui qui s’affiche. Les
+  vrais 5xx gardent « surchargé ». Le chemin anonyme gardait déjà son texte propre.
+- La chaîne de secours Gemini gagne `gemini-3.1-flash-lite` (déjà proposé au choix dans les
+  réglages) avant l’alias `gemini-flash-latest` : absent pour une clé, il est sauté comme
+  les autres 404 sans masquer la panne du modèle choisi ; en suivi automatique elle reste
+  limitée à deux modèles.
+- Le dernier essai d’une chaîne saturée honore le `Retry-After` d’un 503, plafonné à 5 s,
+  au lieu de retenter après une seconde fixe au milieu de la pointe.
+- Tests : `ai-suggest.test.ts` (chaîne à trois modèles et comptes d’appels associés, délai
+  dépassé nommé sans « surchargé », attente `Retry-After` mesurée sur le dernier essai).

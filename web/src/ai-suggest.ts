@@ -96,11 +96,13 @@ export function isFreeAi({ endpoint, model }: Pick<AiSettings, 'endpoint' | 'mod
 
 /**
  * Chaîne historique, utilisée uniquement quand l’endpoint Google est configuré.
- * Ordre consigné dans les décisions §17 et §77.
+ * Ordre consigné dans les décisions §17, §77 et §110.
  */
-// Modèle gratuit chez Google, jamais payant. Un alias : il suit les versions de Google au lieu de
-// disparaître comme `gemini-2.5-flash-lite`, fermé aux nouvelles clés en novembre 2026.
-export const GEMINI_FALLBACK_MODELS = ['gemini-flash-latest'];
+// Modèles gratuits chez Google, jamais payants. `gemini-3.1-flash-lite` d'abord (léger,
+// déjà proposé au choix dans les réglages) ; l'alias suit les versions de Google au lieu
+// de disparaître comme `gemini-2.5-flash-lite`, fermé aux nouvelles clés en novembre 2026.
+// Absent pour une clé donnée, il est sauté sans masquer la panne du modèle choisi.
+export const GEMINI_FALLBACK_MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-latest'];
 
 export interface AiModelOption {
   id: string;
@@ -483,7 +485,8 @@ class AiTryNext extends AiError {
   // explains : ce motif dit mieux l'échec qu'un 5xx ou 404 ; charged : réponse 200 déjà comptée au plafond ;
   // retryable : un 5xx, souvent une pointe de quelques secondes, mérite un nouvel essai.
   // absent : 404, le modèle n'existe pas pour cette clé.
-  constructor(message: string, readonly overloaded = false, readonly explains = false, readonly charged = false, readonly retryable = false, readonly absent = false) { super(message); }
+  // retryAfterMs : l'attente demandée par le fournisseur (Retry-After), pour le dernier essai.
+  constructor(message: string, readonly overloaded = false, readonly explains = false, readonly charged = false, readonly retryable = false, readonly absent = false, readonly retryAfterMs: number | null = null) { super(message); }
 }
 
 /** Échec HTTP temporaire du Worker avant que le flux ne commence. */
@@ -502,6 +505,8 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
 
 export const GEMINI_ENDPOINT = /^https:\/\/generativelanguage\.googleapis\.com\//;
 const OVERLOADED_MESSAGE = 'Modèle IA surchargé chez le fournisseur : réessaie dans quelques minutes, ou choisis un autre modèle dans ⚙ Paramètres.';
+/** Délai dépassé : le fournisseur traînait, rien ne prouve qu'il était saturé. */
+const TIMEOUT_MESSAGE = 'Le modèle IA n’a pas répondu à temps : réessaie dans quelques minutes, ou choisis un autre modèle dans ⚙ Paramètres.';
 /** Le temps laissé à une pointe 5xx du fournisseur avant le dernier essai. */
 const OVERLOAD_RETRY_MS = 1_000;
 const WORKLOGS_RETRY_MAX_MS = 3_000;
@@ -775,7 +780,9 @@ export async function postChatCompletions(
     // nouvel essai du modèle choisi, une seconde plus tard, avant d'annoncer l'échec —
     // jamais pour un suivi automatique, où l'attente coûterait plus que la suggestion.
     if (last.retryable && !settings.background) {
-      await pause(OVERLOAD_RETRY_MS, settings.signal);
+      // Le fournisseur peut demander son attente (Retry-After d'un 503) : l'honorer évite
+      // de retomber dans la même pointe, plafonnée pour ne pas faire patienter trop longtemps.
+      await pause(Math.min(last.retryAfterMs ?? OVERLOAD_RETRY_MS, 5_000), settings.signal);
       stopped();
       if (!aiBudgetRefusal(false)) {
         try {
@@ -916,7 +923,7 @@ async function postReserved(
         if (streaming) throw new WorkLogsTemporaryFailure(message, retryAfterMs(res));
         throw new AiError(message);
       }
-      throw new AiTryNext(OVERLOADED_MESSAGE, true, false, false, true);
+      throw new AiTryNext(OVERLOADED_MESSAGE, true, false, false, true, false, retryAfterMs(res));
     }
     if (anonymous && [401, 402, 403, 404, 405].includes(res.status)) {
       throw new AiTryNext(FREE_UNAVAILABLE_MESSAGE);
@@ -967,10 +974,11 @@ async function postReserved(
     if (controller.signal.aborted || partial) countUsage(undefined, partial);
     if (settings.signal?.aborted) throw new AiCancelled();
     if (partial) throw new AiStreamInterrupted();
-    // Délai dépassé ≠ hors ligne : le message « injoignable » accusait à tort la connexion.
+    // Délai dépassé ≠ hors ligne, et ≠ saturé : le message « surchargé » accusait à tort
+    // le fournisseur quand il traînait seulement (réflexion longue, tranche trop courte).
     if (controller.signal.aborted) {
-      const message = anonymous ? 'Le service IA WorkLogs n’a pas répondu dans le délai. Réessaie.' : OVERLOADED_MESSAGE;
-      throw new AiTryNext(message, true);
+      const message = anonymous ? 'Le service IA WorkLogs n’a pas répondu dans le délai. Réessaie.' : TIMEOUT_MESSAGE;
+      throw new AiTryNext(message);
     }
     if (anonymous) throw new AiTryNext(FREE_UNAVAILABLE_MESSAGE);
     throw new AiError('IA injoignable : hors ligne ou endpoint incorrect.');
