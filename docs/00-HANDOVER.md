@@ -1,5 +1,23 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Modifier un schéma draw.io dans WorkLogs — 2026-12-15, v0.109.0
+
+- Cliquer sur un `.drawio` ou `.drawio.xml` joint ou partagé ouvre désormais un éditeur
+  simple dans le même dialogue : glisser les formes (flèches du clavier aussi), texte,
+  position, taille, forme usuelle et couleurs dans le panneau de sélection, ajouter une
+  forme ou une liaison, supprimer, **Annuler**/**Rétablir**. Le zoom et le glisser du fond
+  restent ceux du lecteur.
+- Pièce jointe : **Enregistrer une copie modifiée** (`Ctrl+S` aussi) crée « nom - modifié »,
+  l’original reste téléchargeable intact. Dossier partagé : brouillon sur cet ordinateur
+  puis **Enregistrer sur le partage** ; en conflit, pas de fusion automatique (choix de
+  version, comme Word).
+- Le fichier est réécrit depuis son propre XML : une page non touchée garde ses octets,
+  compressée comprise ; une page compressée modifiée repart en XML. Aucun service en ligne,
+  aucune dépendance ajoutée. Voir §108 des décisions.
+- `./scripts/check.sh` passe avec **2 498 tests** dont un échec attendu (port e2e 8414 sur
+  ce poste, le 8412 étant occupé). Tests : `drawio-edit.test.ts`,
+  `DrawioFileEditor.test.tsx`, `e2e/drawio.spec.ts` (copie modifiée et envoi sur le partage).
+
 ## Lecture des diagrammes draw.io — 2026-12-14, v0.108.0
 
 - Cliquer sur le nom d’un fichier `.drawio` ou `.drawio.xml` ouvre un aperçu local dans

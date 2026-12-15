@@ -107,14 +107,32 @@ function shape({ width: w, height: h, style: s }: DrawioNode) {
   }
 }
 
-function Vertex({ node }: { node: DrawioNode }) {
+export interface DrawioEditing {
+  selectedKind: 'node' | 'edge' | null;
+  selectedId: string | null;
+  onNodePress(node: DrawioNode, event: React.PointerEvent): void;
+  onNodeSelect(node: DrawioNode): void;
+  onEdgePress(edgeId: string, event: React.PointerEvent): void;
+  onNodeKey(node: DrawioNode, event: React.KeyboardEvent): void;
+}
+
+function Vertex({ node, editing }: { node: DrawioNode; editing?: DrawioEditing }) {
   const { x, y, width, height, style, label } = node;
   const header = style.shape === 'swimlane' || style.shape === 'table' || style.shape === 'umlLifeline';
   const top = header && style.horizontal !== '0';
   const size = numberIn(style.shape === 'umlLifeline' ? style.size : style.startSize, 40, 0, top ? height : width);
   const angle = numberIn(style.rotation, 0, -360, 360);
+  const selected = editing?.selectedKind === 'node' && editing.selectedId === node.id;
   return (
-    <g transform={`translate(${x} ${y}) rotate(${angle} ${width / 2} ${height / 2})`}>
+    <g transform={`translate(${x} ${y}) rotate(${angle} ${width / 2} ${height / 2})`} className="drawio-node"
+      data-node-id={node.id}
+      tabIndex={editing ? 0 : undefined}
+      role={editing ? 'button' : undefined}
+      aria-label={editing ? `Forme ${label || 'sans texte'}` : undefined}
+      onPointerDown={editing ? (event) => editing.onNodePress(node, event) : undefined}
+      onKeyDown={editing ? (event) => editing.onNodeKey(node, event) : undefined}
+      onFocus={editing ? () => editing.onNodeSelect(node) : undefined}>
+      {selected && <rect x={-6} y={-6} width={width + 12} height={height + 12} fill="none" stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" pointerEvents="none" />}
       <g {...pen(style)} fill={color(style.fillColor, '#fff')} fillOpacity={numberIn(style.fillOpacity, 100, 0, 100) / 100}>
         {shape(node)}
         {style.shape === 'table' && <path d={top ? `M0 ${size} H${width}` : `M${size} 0 V${height}`} />}
@@ -136,23 +154,27 @@ function Arrow({ id, type, stroke }: { id: string; type: string; stroke: string 
   );
 }
 
-const Drawing = memo(function Drawing({ page }: { page: DrawioPage }) {
+export const Drawing = memo(function Drawing({ page, editing }: { page: DrawioPage; editing?: DrawioEditing }) {
   const prefix = useId();
   const nodes = new Map(page.nodes.map(node => [node.id, node]));
   return <>
-    {page.nodes.map(node => <Vertex key={node.id} node={node} />)}
+    {page.nodes.map(node => <Vertex key={node.id} node={node} editing={editing} />)}
     {page.edges.map((edge, index) => {
       const route = connector(edge, nodes);
       if (!route) return null;
       const start = edge.style.startArrow ?? 'none', end = edge.style.endArrow ?? 'classic';
       const attrs = pen(edge.style);
       const id = prefix + '-' + index;
+      const selected = editing?.selectedKind === 'edge' && editing.selectedId === edge.id;
       return <g key={edge.id}>
         {start !== 'none' && <Arrow id={id + 's'} type={start} stroke={attrs.stroke} />}
         {end !== 'none' && <Arrow id={id + 'e'} type={end} stroke={attrs.stroke} />}
+        {selected && <path d={route.d} fill="none" stroke="#2563eb" strokeWidth={attrs.strokeWidth + 5} opacity={0.4} pointerEvents="none" />}
         <path d={route.d} fill="none" {...attrs}
           markerStart={start !== 'none' ? `url(#${id}s)` : undefined}
           markerEnd={end !== 'none' ? `url(#${id}e)` : undefined} />
+        {editing && <path d={route.d} fill="none" stroke="transparent" strokeWidth={14} className="drawio-edge-hit"
+          data-edge-id={edge.id} onPointerDown={(event) => editing.onEdgePress(edge.id, event)} />}
         <Label text={edge.label} style={edge.style} edge {...route.label} />
       </g>;
     })}

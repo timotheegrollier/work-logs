@@ -4983,8 +4983,80 @@ div.google-preserved {
 .drawio-viewport.is-zoomed:active {
   cursor: grabbing;
 }
+.drawio-editor .drawio-viewport {
+  flex: 1 1 auto;
+}
+.drawio-editor .drawio-node {
+  cursor: grab;
+}
+.drawio-editor .drawio-node:active {
+  cursor: grabbing;
+}
+.drawio-editor .drawio-edge-hit {
+  cursor: pointer;
+}
+.drawio-addform {
+  display: inline-flex;
+  align-items: end;
+  gap: 6px;
+}
+.drawio-addform label, .drawio-inspector label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.drawio-inspector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.drawio-inspector legend {
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.drawio-inspector .drawio-field-wide {
+  flex: 1 1 180px;
+}
+.drawio-inspector textarea, .drawio-inspector input:not([type="color"]), .drawio-inspector select {
+  min-height: 32px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+}
+.drawio-inspector input[type="color"] {
+  width: 44px;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.drawio-link-summary {
+  flex: 1 1 100%;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.drawio-inspector-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
 @media (max-width: 600px) {
-  .drawio-zoom .ghost, .drawio-tools select {
+  .drawio-zoom .ghost, .drawio-tools select, .drawio-inspector textarea, .drawio-inspector input:not([type="color"]), .drawio-inspector select, .drawio-addform select {
     min-height: 40px;
   }
   .drawio-tools select {

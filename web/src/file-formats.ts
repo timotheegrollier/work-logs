@@ -58,7 +58,7 @@ export interface FileEditorProps {
 
 export class FormatError extends Error {}
 
-export type EditorKind = 'text' | 'markdown' | 'csv' | 'docx' | 'xlsx' | 'ods';
+export type EditorKind = 'text' | 'markdown' | 'csv' | 'docx' | 'xlsx' | 'ods' | 'drawio';
 
 const KINDS: Record<string, EditorKind> = {
   txt: 'text', text: 'text', log: 'text',
@@ -69,6 +69,9 @@ const KINDS: Record<string, EditorKind> = {
   xlsx: 'xlsx', xlsm: 'xlsx',
   // Tableur LibreOffice (OpenDocument) : éditable comme un classeur Excel.
   ods: 'ods',
+  // Diagramme draw.io ; un `.drawio.xml` garde l’extension `xml`, traitée à part
+  // par le nom de fichier (`previewKind`) dans le dossier partagé.
+  drawio: 'drawio',
 };
 
 /** Éditeur maison pour cette extension, ou `null` (ouvrir avec une autre application). */

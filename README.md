@@ -82,7 +82,7 @@ Desktop app: `npm run desktop`.
 | **Print** (or `Ctrl+P`) | prints the entry alone, clean layout, PDF-ready |
 | 📎 **Attach a file** | attaches a document to the open entry |
 | 👁 **Preview** | reads the file inside WorkLogs (image, PDF, text) without downloading it |
-| Click an attached or shared **.drawio** file | opens a read-only diagram. Choose a page, zoom with **+** and **−**, drag to pan or click **Ajuster** to fit the drawing |
+| Click an attached or shared **.drawio** file | opens the diagram in a simple editor: drag shapes (or use arrow keys), edit text, shape and colours, add shapes and links, undo/redo. Save a modified copy (attachment) or to the shared folder; untouched pages stay as they were in the file |
 | Type + `Enter` in “New task” | creates and opens a task note that also appears in the Todo column |
 | **Track as task** in a note | tracks the open note and shows its status and 0–100% progress on the task board |
 | Check a card · drag it | finishes it · moves it across columns |

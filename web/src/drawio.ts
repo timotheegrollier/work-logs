@@ -15,7 +15,7 @@ const invalid = () => new Error('Ce diagramme draw.io est illisible ou endommag�
 const complex = () => new Error('Ce diagramme draw.io est trop complexe pour l’aperçu.');
 const child = (el: Element | undefined, tag: string) => el && Array.from(el.children).find((c) => c.localName === tag);
 
-function xml(text: string): Element {
+export function xml(text: string): Element {
   if (/<!DOCTYPE|<\?xml-stylesheet/i.test(text)) throw invalid();
   // Borner aussi le nombre de balises avant d’allouer l’arbre XML.
   let tags = 0;
@@ -25,19 +25,28 @@ function xml(text: string): Element {
   return doc.documentElement;
 }
 
-/** Le contenu des pages compressées reste intact tant que la page n’est pas demandée. */
-export function readDrawio(bytes: Uint8Array) {
+/** Racine et pages du fichier, sans décompresser aucune page. */
+export function drawioRoot(bytes: Uint8Array) {
   if (bytes.length > LIMIT) throw new Error('Fichier draw.io trop volumineux pour l’aperçu (16 Mo maximum).');
   const root = xml(new TextDecoder().decode(bytes));
   const pages = root.localName === 'mxfile' ? Array.from(root.children).filter((el) => el.localName === 'diagram') : [root];
   if (!pages.length || !['mxfile', 'diagram', 'mxGraphModel'].includes(root.localName)) throw invalid();
   if (pages.length > 256) throw complex();
+  return { root, pages };
+}
+
+/** Le modèle d’une page : en place si le XML est là, décompressé sinon. */
+export async function pageModel(page: Element): Promise<Element> {
+  const model = page.localName === 'mxGraphModel' ? page : child(page, 'mxGraphModel');
+  return model ?? unpack(page.textContent.trim());
+}
+
+/** Le contenu des pages compressées reste intact tant que la page n’est pas demandée. */
+export function readDrawio(bytes: Uint8Array) {
+  const { pages } = drawioRoot(bytes);
   return pages.map((page, i) => ({
     name: page.getAttribute('name')?.trim() || 'Page ' + (i + 1),
-    read: async () => {
-      const model = page.localName === 'mxGraphModel' ? page : child(page, 'mxGraphModel');
-      return readModel(model ?? await unpack(page.textContent.trim()));
-    },
+    read: async () => readModel(await pageModel(page)),
   }));
 }
 
@@ -113,7 +122,7 @@ interface Cell {
   hidden?: boolean; box?: DrawioNode;
 }
 
-function readModel(model: Element): DrawioPage {
+export function readModel(model: Element): DrawioPage {
   const root = child(model, 'root');
   if (!root || model.localName !== 'mxGraphModel') throw invalid();
   if (root.childElementCount > 10_000) throw complex();

@@ -15,7 +15,7 @@ import { bannerFor, idleExpired, lockBlocks, lockForgotten, lockMessage } from '
 import { requestLeave, setLeaveGuard } from '../shared-leave';
 import { TextFileEditor } from './TextFileEditor';
 import { FileIcon } from './FileIcon';
-import { DrawioView } from './DrawioView';
+import { DrawioFileEditor } from './DrawioFileEditor';
 import { CsvFileEditor } from './CsvFileEditor';
 import { DocxFileEditor } from './DocxFileEditor';
 import { XlsxFileEditor } from './XlsxFileEditor';
@@ -168,7 +168,7 @@ export function SharedFileEditor({ path, projectId = null, onOpenPath, onChanged
 
   // Conflit : on prépare la fusion (texte, CSV à la ligne ; classeur à la cellule) pour la proposer.
   const mergeTheirs = file?.state === 'conflict' && !file.theirs?.deleted ? file.theirs?.hash ?? null : null;
-  const mergeKind = file ? editorKind(file.ext) : null;
+  const mergeKind = file ? (previewKind({ filename: file.name }) === 'drawio' ? 'drawio' : editorKind(file.ext)) : null;
   const mergeBase = file?.draft?.template_hash ?? file?.base_hash ?? null;
   const mergeMine = file?.send.hash ?? null;
   // Le modèle est recréé à chaque sondage : sa date suffit à savoir s'il a changé.
@@ -178,6 +178,10 @@ export function SharedFileEditor({ path, projectId = null, onOpenPath, onChanged
     if (!mergeTheirs || !mergeKind || !mergeBase) return;
     if (mergeKind === 'docx') {
       setMergePlan({ ok: false, reason: 'Pas de fusion automatique pour un document Word : choisis une version, ou garde les deux.' });
+      return;
+    }
+    if (mergeKind === 'drawio') {
+      setMergePlan({ ok: false, reason: 'Pas de fusion automatique pour un diagramme : choisis une version, ou garde les deux.' });
       return;
     }
     let alive = true;
@@ -613,8 +617,8 @@ export function SharedFileEditor({ path, projectId = null, onOpenPath, onChanged
   // Sur la PWA, pas d'aperçu (`null`) : le PDF garde son téléchargement.
   const pdfUrl = loaded && !kind && !drawio && looksLikePdf(loaded.bytes) ? api.sharedPreviewUrl(loaded.template, name) : null;
   const downloadUrl = useMemo(
-    () => (loaded && !kind && !pdfUrl ? URL.createObjectURL(new Blob([loaded.bytes as BlobPart])) : ''),
-    [loaded, kind, pdfUrl],
+    () => (loaded && (!kind || drawio) && !pdfUrl ? URL.createObjectURL(new Blob([loaded.bytes as BlobPart])) : ''),
+    [loaded, kind, pdfUrl, drawio],
   );
   useEffect(() => () => { if (downloadUrl) URL.revokeObjectURL(downloadUrl); }, [downloadUrl]);
   // Une image se voit sur place, reconnue à ses octets (jamais au nom : pas de SVG ni de HTML déguisé).
@@ -636,7 +640,7 @@ export function SharedFileEditor({ path, projectId = null, onOpenPath, onChanged
         <span className={'save ' + (sending || save === 'saving' ? 'save-saving' : save === 'error' ? 'save-error' : hasDraft ? 'save-dirty' : 'save-saved')}>{status}</span>
       </div>
       <div className="editor-meta no-print">
-        <button className="task-primary" disabled={sending || !kind || !loaded || file?.state === 'conflict'} onClick={() => void sendToShare()}>
+        <button className="task-primary" disabled={sending || (!kind && !drawio) || !loaded || file?.state === 'conflict'} onClick={() => void sendToShare()}>
           Enregistrer sur le partage
         </button>
         {hasDraft && file?.state !== 'conflict' && (
@@ -753,7 +757,7 @@ export function SharedFileEditor({ path, projectId = null, onOpenPath, onChanged
       {!loaded ? (
         !error && <p className="empty">Ouverture…</p>
       ) : drawio ? (
-        <DrawioView key={loaded.version} bytes={loaded.bytes} name={name} />
+        <DrawioFileEditor key={loaded.version} name={name} bytes={loaded.bytes} initialDraft={loaded.draft} readOnly={readOnly} onEdit={onEdit} handleRef={handleRef} />
       ) : pdfUrl ? (
         <iframe className="shared-pdf" src={pdfUrl} title={`Aperçu de ${name}`} />
       ) : !kind ? (
@@ -790,7 +794,7 @@ export function SharedFileEditor({ path, projectId = null, onOpenPath, onChanged
                 </span>
                 <button
                   className="ghost"
-                  disabled={sending || file?.state === 'conflict' || !kind}
+                  disabled={sending || file?.state === 'conflict' || (!kind && !drawio)}
                   aria-label={`Restaurer la version du ${stamp(version.created_at)}`}
                   onClick={() => void restore(version)}
                 >

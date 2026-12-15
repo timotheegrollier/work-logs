@@ -213,7 +213,14 @@ les PDF et les textes (`.txt`, `.md`, `.csv`, code…) s'y lisent directement, e
 fenêtre qui prend la page : onglets de feuilles en bas, barre de formule en haut, grille au
 centre, comme dans Excel. **Enregistrer une copie modifiée** (ou `Ctrl+S`) crée la copie dans
 la même entrée sans toucher au fichier d'origine. Les autres tableurs (`.ods`, `.xls`) ne sont
-pas décodés — l'aperçu le dit franchement et renvoie au téléchargement.
+pas décodés — l'aperçu le dit franchement et renvoie au téléchargement. Un schéma `.drawio`
+s'ouvre dans le même dialogue, en édition simple (§107 et §108 des décisions) : glisser les
+formes ou les déplacer aux flèches du clavier, texte, position, taille, forme et couleurs dans
+le panneau de la forme sélectionnée, ajout d'une forme ou d'une liaison, **Annuler** /
+**Rétablir**. Une pièce jointe s'enregistre en **copie modifiée** ; dans le dossier partagé, le
+brouillon reste sur cet ordinateur et **Enregistrer sur le partage** envoie la nouvelle version,
+comme les autres fichiers éditables. Les formes très spéciales (images intégrées, couloirs)
+gardent un aperçu simplifié et une édition réduite au déplacement et au texte.
 
 ## Suivre ses tâches
 

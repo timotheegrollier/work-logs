@@ -4456,3 +4456,34 @@ reste accessible quand la fenêtre passe en disposition téléphone.
 - Les tests couvrent les coordonnées relatives, les pages compressées, la lecture
   partielle d’un document abîmé, les styles et images externes, les limites de
   décompression, les gestes sur ordinateur et téléphone et l’intégrité du fichier.
+
+## 108. Modifier un diagramme draw.io dans WorkLogs — 2026-12-15
+
+Le lecteur de §107 devient un éditeur simple (`DrawioFileEditor`, même contrat
+`FileEditorHandle` que les tableurs) : glisser une forme la déplace, les flèches du clavier
+aussi (Maj pour un pas fin), et le panneau de la sélection règle texte, position, taille,
+forme usuelle et couleurs, ajoute une liaison vers une autre forme ou supprime l’élément
+(confirmation comprise, contenu et liaisons liés). **Annuler** / **Rétablir** gardent
+cinquante états du document.
+
+- L’édition travaille sur le XML d’origine (`drawio-edit.ts`), pas sur le modèle simplifié
+  du lecteur : géométrie, `value` et jetons de style sont réécrits sur les cellules
+  touchées, puis la page est relue par le lecteur de §107 — coordonnées relatives et
+  groupes restent donc justes. Une page jamais touchée ressort octet pour octet,
+  compressée comprise ; une page compressée modifiée repart en XML non compressé dans son
+  `<diagram>`. Les cellules masquées ou hors dessin sont préservées, non éditables.
+- Pièce jointe : **Enregistrer une copie modifiée** (ou `Ctrl+S`) joint « nom - modifié.drawio »
+  à l’entrée, l’original intact, comme les classeurs. Dossier partagé : le brouillon garde le
+  fichier entier édité sur cet ordinateur (plafond du brouillon partagé inchangé), l’envoi
+  explicite écrit la nouvelle version ; pas de fusion automatique en conflit, comme pour Word.
+  Les formes hors des choix proposés gardent la leur (« Forme d’origine ») tant qu’on ne
+  choisit pas autre chose ; une image intégrée ne se déplace et ne se renomme que.
+- Hors périmètre, à dessein : pas d’éditeur draw.io complet ni de service en ligne — aucune
+  donnée ne quitte l’appareil, pas de dépendance nouvelle, pas de mode ni d’onglet ajoutés.
+  Le routage des nouvelles liaisons est orthogonal simple ; les points de passage d’une
+  liaison existante sont conservés.
+- Tests : `drawio-edit.test.ts` (aller-retour, pages compressées intactes ou réécrites,
+  enfant relatif, libellé d’enfant de liaison, ajout/suppression), `DrawioFileEditor.test.tsx`
+  (sélection, texte et couleurs, clavier, glisser, ajout et liaison, annuler/rétablir,
+  suppression, lecture seule), `e2e/drawio.spec.ts` (copie modifiée d’une pièce jointe avec
+  original téléchargé intact, modification et envoi sur le partage).

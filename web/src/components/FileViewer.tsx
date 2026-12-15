@@ -6,11 +6,11 @@ import { extensionOf, previewKind, previewNotice } from '../file-preview';
 import type { FileEditorHandle } from '../file-formats';
 import { DocxView } from './DocxView';
 import { ThreeDView } from './ThreeDView';
-import { DrawioView } from './DrawioView';
 import { FileIcon } from './FileIcon';
 import { XlsxFileEditor } from './XlsxFileEditor';
 import { ODSFileEditor } from './ODSFileEditor';
 import { CsvFileEditor } from './CsvFileEditor';
+import { DrawioFileEditor } from './DrawioFileEditor';
 import { setLeaveGuard } from '../shared-leave';
 
 /**
@@ -39,7 +39,8 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
     || ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.oasis.opendocument.spreadsheet'].includes(file.mime ?? '')
   )) || (kind === 'text' && delimited);
   const inline = spreadsheet && inlineSpreadsheet;
-  const needsBytes = spreadsheet || kind === 'drawio';
+  const editable = spreadsheet || kind === 'drawio';
+  const needsBytes = editable;
   const editorRef = useRef<FileEditorHandle | null>(null);
   const savingRef = useRef(false);
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
@@ -69,6 +70,21 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
     setNotice('');
     try {
       const content = await editor.serialize();
+      if (kind === 'drawio') {
+        const suffix = /\.drawio\.xml$/i.test(file.filename) ? '.drawio.xml' : '.drawio';
+        const stem = file.filename.replace(/\.drawio(?:\.xml)?$/i, '').replace(/ - modifié$/i, '');
+        const mime = file.mime && /drawio|diagramly|mxfile/i.test(file.mime) ? file.mime : 'application/x-drawio';
+        const uploaded = await api.upload(new File([new Uint8Array(content)], `${stem} - modifié${suffix}`, {
+          type: mime,
+        }), file.entry_id);
+        setFile(uploaded);
+        setBytes(content);
+        setEditorVersion((version) => version + 1);
+        setDirty(false);
+        setNotice('Copie modifiée enregistrée dans cette entrée.');
+        onSaved?.(uploaded);
+        return;
+      }
       const format = extension === 'ods' || file.mime === 'application/vnd.oasis.opendocument.spreadsheet'
         ? 'ods'
         : delimited ? extension || 'csv' : 'xlsx';
@@ -134,7 +150,7 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
     };
     const unsubscribe = window.worklogsDesktop?.onBeforeClose(async () => {
       if (editorRef.current?.isDirty()) {
-        throw new Error(`Le tableur « ${file.filename} » contient des modifications. Reviens à WorkLogs pour enregistrer une copie modifiée.`);
+        throw new Error(`« ${file.filename} » contient des modifications. Reviens à WorkLogs pour enregistrer une copie modifiée.`);
       }
     });
     window.addEventListener('beforeunload', guard);
@@ -169,7 +185,7 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
   const url = api.previewUrl(file.stored);
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (spreadsheet && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    if (editable && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
       event.stopPropagation();
       void saveWorkbook();
@@ -179,11 +195,11 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
       <div className="viewer-heading">
         <div className="viewer-title">
           <strong><FileIcon name={file.filename} />{file.filename}</strong>
-          <small>{spreadsheet ? 'Tableur' : formatSize(file.size)}</small>
-          {spreadsheet && dirty && <span className="viewer-dirty" role="status">non enregistré</span>}
+          <small>{spreadsheet ? 'Tableur' : kind === 'drawio' ? 'Diagramme' : formatSize(file.size)}</small>
+          {editable && dirty && <span className="viewer-dirty" role="status">non enregistré</span>}
         </div>
         <div className="viewer-actions">
-          {spreadsheet && <button className="task-primary" type="button" disabled={!dirty || saving} onClick={() => void saveWorkbook()}>
+          {editable && <button className="task-primary" type="button" disabled={!dirty || saving} onClick={() => void saveWorkbook()}>
             {saving ? 'Enregistrement…' : 'Enregistrer une copie modifiée'}
           </button>}
           <button className="ghost" type="button" disabled={opening} onClick={() => void openWith()}>
@@ -219,7 +235,11 @@ export function FileViewer({ file: initialFile, onClose, onFetch, fetching, fetc
         {kind === 'docx' && <DocxView url={url} filename={file.filename} />}
         {kind === '3d' && <ThreeDView file={file} />}
         {kind === 'drawio' && (bytes
-          ? <DrawioView bytes={bytes} name={file.filename} />
+          ? <DrawioFileEditor key={editorVersion} name={file.filename} bytes={bytes} initialDraft={null}
+              readOnly={saving ? 'Enregistrement en cours…' : null} handleRef={editorRef} onEdit={() => {
+                setDirty(true);
+                setNotice('');
+              }} />
           : !error && <p>Lecture du diagramme…</p>)}
         {spreadsheet && (bytes
           ? delimited

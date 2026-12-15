@@ -49,7 +49,13 @@ test('un .drawio joint s’ouvre par son nom, se parcourt et se télécharge int
     await expect.poll(width).toBeGreaterThan(initial);
     const area = viewer.getByRole('region', { name: 'Zone de lecture du diagramme' });
     const left = await area.evaluate(el => el.scrollLeft);
-    await area.dragTo(area, { sourcePosition: { x: 150, y: 100 }, targetPosition: { x: 110, y: 100 } });
+    const areaBox = await area.boundingBox();
+    expect(areaBox).not.toBeNull();
+    // Entre les deux premières formes : le fond se glisse, une forme se déplacerait.
+    await page.mouse.move(areaBox!.x + 430, areaBox!.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(areaBox!.x + 390, areaBox!.y + 60, { steps: 5 });
+    await page.mouse.up();
     expect(await area.evaluate(el => el.scrollLeft)).toBeGreaterThan(left);
     await viewer.getByRole('button', { name: 'Réduire' }).click();
     await expect.poll(width).toBeCloseTo(initial);
@@ -85,7 +91,7 @@ test('un .drawio joint s’ouvre par son nom, se parcourt et se télécharge int
   }
 });
 
-test('un diagramme du dossier partagé se consulte sur place en lecture seule', async ({ page }) => {
+test('un diagramme du dossier partagé se modifie sur place et s’enregistre sur le partage', async ({ page }) => {
   const name = 'Circuit.DRAWIO';
   const path = `.e2e-share/${name}`;
   fs.writeFileSync(path, original);
@@ -96,10 +102,79 @@ test('un diagramme du dossier partagé se consulte sur place en lecture seule', 
     await page.getByRole('button', { name: /^Ouvrir Circuit\.DRAWIO/ }).click();
     const shared = page.getByRole('region', { name: 'Fichier partagé' });
     await expect(shared.getByRole('img', { name: `Diagramme ${name}` })).toContainText('Devis envoyé');
-    await expect(shared.getByRole('button', { name: 'Enregistrer sur le partage' })).toBeDisabled();
+    await shared.getByRole('button', { name: 'Forme Devis envoyé' }).click();
+    await shared.getByLabel('Texte de la forme').fill('Devis partagé');
+    await shared.getByRole('button', { name: 'Appliquer' }).click();
+    await shared.getByRole('button', { name: 'Enregistrer sur le partage' }).click();
+    await expect(shared.getByText('Enregistré sur le partage.')).toBeVisible();
+    await expect(shared.getByRole('img', { name: `Diagramme ${name}` })).toContainText('Devis partagé');
+    const saved = fs.readFileSync(path, 'utf8');
+    expect(saved).toContain('Devis partagé');
+    expect(saved).not.toContain('Devis envoyé');
+    // La page Facturation, jamais touchée, garde sa forme compressée d’origine.
+    expect(saved).toContain(deflateRawSync(encodeURIComponent(invoice)).toString('base64'));
     await shared.getByRole('button', { name: 'Fermer', exact: true }).click();
-    expect(fs.readFileSync(path)).toEqual(original);
   } finally {
     fs.rmSync(path, { force: true });
+  }
+});
+
+test('un .drawio joint se modifie et s’enregistre en copie, l’original intact', async ({ page, request }, testInfo) => {
+  const name = 'Schéma joint.drawio';
+  const copyName = 'Schéma joint - modifié.drawio';
+  const entry = await (await request.post('/api/entries', { data: { title: 'Édition de schéma' } })).json();
+  try {
+    await page.goto('/');
+    await page.getByRole('region', { name: 'Journal', exact: true }).getByText(entry.title, { exact: true }).click();
+    await page.getByLabel('Joindre un fichier', { exact: true }).setInputFiles({ name, mimeType: 'application/octet-stream', buffer: original });
+    await page.getByRole('region', { name: 'Entrée', exact: true }).getByRole('link', { name, exact: true }).click();
+    const viewer = page.getByRole('dialog', { name: `Aperçu de ${name}` });
+    const diagram = viewer.getByRole('img', { name: `Diagramme ${name}` });
+    await expect(diagram).toContainText('Devis envoyé');
+
+    const forme = viewer.getByRole('button', { name: 'Forme Devis envoyé' });
+    await forme.click();
+    const before = Number(await viewer.getByLabel('Position X').inputValue());
+    const box = await forme.boundingBox();
+    expect(box).not.toBeNull();
+    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box!.x + box!.width / 2 + 60, box!.y + box!.height / 2 + 30, { steps: 6 });
+    await page.mouse.up();
+    expect(Number(await viewer.getByLabel('Position X').inputValue())).toBeGreaterThan(before);
+
+    await viewer.getByLabel('Texte de la forme').fill('Devis reçu');
+    await viewer.getByRole('button', { name: 'Appliquer' }).click();
+    await viewer.getByRole('button', { name: 'Ajouter une forme' }).click();
+    await expect(viewer.getByLabel('Texte de la forme')).toHaveValue('Nouvelle forme');
+    await viewer.getByRole('button', { name: 'Forme Devis reçu' }).click();
+    await viewer.getByRole('button', { name: 'Ajouter la liaison' }).click();
+    await expect(viewer.getByText(/Liaison sélectionnée/)).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('drawio-edition.png') });
+
+    await viewer.getByRole('button', { name: 'Enregistrer une copie modifiée' }).click();
+    const copiedViewer = page.getByRole('dialog', { name: `Aperçu de ${copyName}` });
+    await expect(copiedViewer.getByRole('img', { name: `Diagramme ${copyName}` })).toContainText('Devis reçu');
+    await expect(copiedViewer.getByRole('img', { name: `Diagramme ${copyName}` })).toContainText('Nouvelle forme');
+    const download = page.waitForEvent('download');
+    await copiedViewer.getByRole('link', { name: 'Télécharger' }).click();
+    const saved = await download;
+    expect(saved.suggestedFilename()).toBe(copyName);
+    const savedText = fs.readFileSync(await saved.path(), 'utf8');
+    expect(savedText).toContain('Devis reçu');
+    expect(savedText).toContain(deflateRawSync(encodeURIComponent(invoice)).toString('base64'));
+    await copiedViewer.getByRole('button', { name: 'Fermer' }).click();
+
+    const region = page.getByRole('region', { name: 'Entrée', exact: true });
+    await expect(region.getByRole('link', { name: copyName, exact: true })).toBeVisible();
+    await region.getByRole('link', { name, exact: true }).click();
+    const originalViewer = page.getByRole('dialog', { name: `Aperçu de ${name}` });
+    const originalDownload = page.waitForEvent('download');
+    await originalViewer.getByRole('link', { name: 'Télécharger' }).click();
+    const originalSaved = await originalDownload;
+    expect(fs.readFileSync(await originalSaved.path())).toEqual(original);
+    await originalViewer.getByRole('button', { name: 'Fermer' }).click();
+  } finally {
+    await request.delete(`/api/entries/${entry.id}`);
   }
 });
