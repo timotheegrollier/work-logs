@@ -155,6 +155,9 @@ test('un .drawio joint se modifie et s’enregistre en copie, l’original intac
     await viewer.getByLabel('Pointe à l’arrivée').selectOption('block');
     await viewer.getByRole('button', { name: 'Ajouter un point' }).click();
     await expect(viewer.locator('[data-waypoint-index="0"]')).toBeVisible();
+    await viewer.getByLabel('Forme de branchement').selectOption('c');
+    await viewer.getByRole('button', { name: 'Ajouter la branche' }).click();
+    await expect(viewer.getByText(/vers « Acompte de 30 % »/)).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('drawio-edition.png') });
 
     await viewer.getByRole('button', { name: 'Enregistrer une copie modifiée' }).click();
@@ -168,7 +171,9 @@ test('un .drawio joint se modifie et s’enregistre en copie, l’original intac
     const savedText = fs.readFileSync(await saved.path(), 'utf8');
     expect(savedText).toContain('Devis reçu');
     expect(savedText).toMatch(/source="b" target="a"/);
+    expect(savedText).toMatch(/source="b" target="c"/);
     expect(savedText).toContain('endArrow=block');
+    expect(savedText).toContain('strokeColor=#4B5563');
     expect(savedText).toContain('as="points"');
     expect(savedText).toContain(deflateRawSync(encodeURIComponent(invoice)).toString('base64'));
     await copiedViewer.getByRole('button', { name: 'Fermer' }).click();

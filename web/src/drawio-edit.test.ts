@@ -123,6 +123,9 @@ describe('édition draw.io dans le fichier d’origine', () => {
     expect(doc.setArrowheads(page, 'l1', { start: 'block', end: 'block' })).toBe(true);
     const [again] = await reread(doc.serialize());
     expect(again.edges[0].style).toMatchObject({ startArrow: 'block', endArrow: 'block' });
+    expect(doc.setEdgeStrokeColor(page, 'l1', '#ff0000')).toBe(true);
+    const [colored] = await reread(doc.serialize());
+    expect(colored.edges[0].style).toMatchObject({ strokeColor: '#ff0000', startArrow: 'block' });
   });
 
   test('écrire puis retirer les points de passage d’une liaison', async () => {

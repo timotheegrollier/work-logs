@@ -75,6 +75,8 @@ export interface DrawioDocument {
   flipEdge(editable: EditablePage, id: string): boolean;
   /** Pointes de départ et/ou d'arrivée (`none`, `classic`, `block`, `open`, `diamond`, `oval`…). */
   setArrowheads(editable: EditablePage, id: string, change: { start?: string; end?: string }): boolean;
+  /** Couleur du trait de la liaison (`strokeColor` dans le fichier). */
+  setEdgeStrokeColor(editable: EditablePage, id: string, color: string): boolean;
   /** Points de passage en coordonnées du dessin ; un tableau vide rend le trajet automatique. */
   setEdgePoints(editable: EditablePage, id: string, points: Point[]): boolean;
   removeNode(editable: EditablePage, id: string): boolean;
@@ -336,7 +338,7 @@ export function openDrawio(bytes: Uint8Array): DrawioDocument {
       cell.setAttribute('source', source);
       cell.setAttribute('target', target);
       if (label) cell.setAttribute('value', label.split('\n').map(escapeHtml).join('<br>'));
-      let style = `edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#6C8EBF;fontColor=#12314E;`;
+      let style = `edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#4B5563;fontColor=#1F2937;`;
       const page = editable.page;
       const byId = new Map(page.nodes.map((n) => [n.id, n]));
       const srcNode = byId.get(source), tgtNode = byId.get(target);
@@ -434,6 +436,15 @@ export function openDrawio(bytes: Uint8Array): DrawioDocument {
       if (change.start !== undefined) style = setToken(style, 'startArrow', change.start);
       if (change.end !== undefined) style = setToken(style, 'endArrow', change.end);
       record.el.setAttribute('style', style);
+      handleOf(editable).dirty = true;
+      this.refresh(editable);
+      return true;
+    },
+
+    setEdgeStrokeColor(editable, id, color) {
+      const record = cellsOf(editable.model).get(id);
+      if (!record || !editable.page.edges.some((e) => e.id === id)) return false;
+      record.el.setAttribute('style', setToken(record.el.getAttribute('style') || '', 'strokeColor', color));
       handleOf(editable).dirty = true;
       this.refresh(editable);
       return true;

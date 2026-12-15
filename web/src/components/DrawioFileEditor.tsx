@@ -441,6 +441,20 @@ export function DrawioFileEditor({ name, bytes, initialDraft, readOnly, onEdit, 
                     remember();
                     if (currentDoc.setArrowheads(current, selectedEdge.id, side === 'start' ? { start: value } : { end: value })) committed();
                   }}
+                  onEdgeColor={(color) => {
+                    const current = editableRef.current; const currentDoc = docRef.current;
+                    if (!current || !currentDoc) return;
+                    remember();
+                    if (currentDoc.setEdgeStrokeColor(current, selectedEdge.id, color)) committed();
+                  }}
+                  onBranch={(originId, targetId) => {
+                    const current = editableRef.current; const currentDoc = docRef.current;
+                    if (!current || !currentDoc) return;
+                    remember();
+                    const id = currentDoc.addEdge(current, originId, targetId, '');
+                    committed();
+                    setSelection({ kind: 'edge', id, waypoint: null });
+                  }}
                   onAddPoint={addPointToEdge}
                   onRemovePoint={removeWaypoint}
                   onClearPoints={clearEdgePoints}
@@ -463,6 +477,8 @@ function SelectionPanel(props: {
   onLink?(target: string): void;
   onFlip?(): void;
   onArrowhead?(side: 'start' | 'end', value: string): void;
+  onEdgeColor?(color: string): void;
+  onBranch?(originId: string, targetId: string): void;
   onAddPoint?(): void;
   onRemovePoint?(): void;
   onClearPoints?(): void;
@@ -485,7 +501,19 @@ function SelectionPanel(props: {
   </>;
   const isImage = Boolean(node && (node.style.shape === 'image' || node.style.image));
   const others = node ? nodes.filter((n) => n.id !== node.id) : [];
-  const nameOf = (id?: string) => nodes.find((n) => n.id === id)?.label || id || '—';
+  const nameOf = (id?: string) => {
+    const found = nodes.find((n) => n.id === id);
+    if (found?.label) return found.label;
+    if (found) return id?.startsWith('wl-jonction') ? 'point de branchement' : 'forme sans texte';
+    return id || '—';
+  };
+  const branchEnds = edge ? [
+    { id: edge.source, label: 'Départ' },
+    { id: edge.target, label: 'Arrivée' },
+  ].filter((end) => end.id && nodes.some((n) => n.id === end.id)) : [];
+  const [branchOrigin, setBranchOrigin] = useState(() => branchEnds[0]?.id ?? '');
+  const [branchTarget, setBranchTarget] = useState(() => nodes.find((n) => n.id !== branchEnds[0]?.id)?.id ?? '');
+  const branchDestinations = nodes.filter((n) => n.id !== branchOrigin);
 
   const apply = () => {
     if (node) {
@@ -554,6 +582,13 @@ function SelectionPanel(props: {
               {arrowOptions(heads.end)}
             </select>
           </label>
+          {props.onEdgeColor && (
+            <label>
+              Couleur de la flèche
+              <input type="color" aria-label="Couleur de la flèche" value={colorValue(edge.style.strokeColor, '#4B5563')}
+                onChange={(e) => props.onEdgeColor?.(e.target.value)} />
+            </label>
+          )}
           <p className="drawio-link-summary">
             {edge.points.length
               ? `${edge.points.length} point${edge.points.length > 1 ? 's' : ''} de passage : glisse les cercles sur le schéma pour plier la flèche.`
@@ -572,6 +607,26 @@ function SelectionPanel(props: {
               </select>
             </label>
             <button type="button" className="ghost" disabled={!target} onClick={() => props.onLink?.(target)}>Ajouter la liaison</button>
+          </>
+        )}
+        {edge && props.onBranch && branchEnds.length > 0 && (
+          <>
+            <label>
+              Origine de la branche
+              <select aria-label="Origine de la branche" value={branchOrigin} onChange={(e) => {
+                setBranchOrigin(e.target.value);
+                setBranchTarget(nodes.find((n) => n.id !== e.target.value)?.id ?? '');
+              }}>
+                {branchEnds.map((end) => <option key={end.label} value={end.id}>{end.label} (« {nameOf(end.id)} »)</option>)}
+              </select>
+            </label>
+            <label>
+              Forme de branchement
+              <select aria-label="Forme de branchement" value={branchTarget} onChange={(e) => setBranchTarget(e.target.value)}>
+                {branchDestinations.map((other) => <option key={other.id} value={other.id}>{other.label || nameOf(other.id)}</option>)}
+              </select>
+            </label>
+            <button type="button" className="ghost" disabled={!branchOrigin || !branchTarget} onClick={() => props.onBranch?.(branchOrigin, branchTarget)}>Ajouter la branche</button>
           </>
         )}
         {edge && props.onFlip && <button type="button" className="ghost" onClick={props.onFlip}>Inverser le sens</button>}

@@ -135,6 +135,11 @@ function Vertex({ node, editing }: { node: DrawioNode; editing?: DrawioEditing }
       onKeyDown={editing ? (event) => editing.onNodeKey(node, event) : undefined}
       onFocus={editing ? () => editing.onNodeSelect(node) : undefined}>
       {selected && <rect x={-6} y={-6} width={width + 12} height={height + 12} fill="none" stroke="#2563eb" strokeWidth={2} strokeDasharray="6 4" pointerEvents="none" />}
+      {/* Jonction minuscule ou sans forme (carrefour de flèches) : point visible et zone de clic élargie en édition. */}
+      {editing && (width <= 16 || height <= 16 || style.shape === 'text' || style.shape === 'label' || style.shape === 'group') && <>
+        <circle cx={width / 2} cy={height / 2} r={13} fill="transparent" stroke="none" />
+        <circle cx={width / 2} cy={height / 2} r={3.5} fill="#2563eb" opacity={0.55} pointerEvents="none" />
+      </>}
       <g {...pen(style)} fill={color(style.fillColor, '#fff')} fillOpacity={numberIn(style.fillOpacity, 100, 0, 100) / 100}>
         {shape(node)}
         {style.shape === 'table' && <path d={top ? `M0 ${size} H${width}` : `M${size} 0 V${height}`} />}

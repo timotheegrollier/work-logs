@@ -8,6 +8,7 @@ import type { FileEditorHandle } from '../file-formats';
 const model = `<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>
   <mxCell id="a" parent="1" vertex="1" value="Départ" style="rounded=1;html=1;fillColor=#DAEEF3;strokeColor=#6C8EBF;"><mxGeometry x="0" y="0" width="160" height="60" as="geometry"/></mxCell>
   <mxCell id="b" parent="1" vertex="1" value="Arrivée" style="ellipse;html=1;fillColor=#DCFCE7;strokeColor=#40A576;"><mxGeometry x="300" y="0" width="160" height="60" as="geometry"/></mxCell>
+  <mxCell id="j" parent="1" vertex="1" value="" style="ellipse;fillColor=#ffffff;strokeColor=#526580;"><mxGeometry x="230" y="26" width="8" height="8" as="geometry"/></mxCell>
   <mxCell id="l1" parent="1" edge="1" source="a" target="b" value="Suite" style="html=1;endArrow=classic;strokeColor=#526580;"><mxGeometry relative="1" as="geometry"/></mxCell>
   </root></mxGraphModel>`;
 const bytes = new TextEncoder().encode(`<mxfile><diagram name="Page">${model}</diagram></mxfile>`);
@@ -118,10 +119,12 @@ test('une liaison se retourne et ses pointes se règlent des deux côtés', asyn
 
   await user.selectOptions(screen.getByLabelText('Pointe au départ'), 'block');
   await user.selectOptions(screen.getByLabelText('Pointe à l’arrivée'), 'open');
+  fireEvent.change(screen.getByLabelText('Couleur de la flèche'), { target: { value: '#ff0000' } });
   const out = new TextDecoder().decode(await handleRef.current!.serialize());
   expect(out).toMatch(/source="b" target="a"/);
   expect(out).toContain('startArrow=block');
   expect(out).toContain('endArrow=open');
+  expect(out).toContain('strokeColor=#ff0000');
 });
 
 test('un point de passage s’ajoute, se glisse, se retire, puis le trajet redevient automatique', async () => {
@@ -149,6 +152,25 @@ test('un point de passage s’ajoute, se glisse, se retire, puis le trajet redev
   expect(document.querySelector('[data-waypoint-index="0"]')).toBeNull();
   const out = new TextDecoder().decode(await handleRef.current!.serialize());
   expect(out).not.toContain('as="points"');
+});
+
+test('une branche part du carrefour d’une flèche, et une jonction minuscule se sélectionne', async () => {
+  const user = userEvent.setup();
+  const { handleRef } = setup();
+  await screen.findByRole('img', { name: 'Diagramme plan.drawio' });
+
+  // La jonction de 8 px reçoit un point visible et une zone de clic élargie en édition.
+  expect(document.querySelector('[data-node-id="j"] circle')).not.toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Forme sans texte' }));
+  expect(screen.getByText('Forme sélectionnée')).toBeVisible();
+
+  await user.click(document.querySelector('[data-edge-id="l1"]')!);
+  await user.selectOptions(screen.getByLabelText('Origine de la branche'), 'b');
+  await user.selectOptions(screen.getByLabelText('Forme de branchement'), 'a');
+  await user.click(screen.getByRole('button', { name: 'Ajouter la branche' }));
+  expect(screen.getByText(/De « Arrivée » vers « Départ »/)).toBeVisible();
+  const out = new TextDecoder().decode(await handleRef.current!.serialize());
+  expect(out).toMatch(/source="b" target="a"/);
 });
 
 test('en lecture seule, l’éditeur rend l’aperçu sans commandes d’édition', async () => {
