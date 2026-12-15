@@ -1,6 +1,6 @@
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, test } from 'vitest';
-import { openDrawio } from './drawio-edit';
+import { arrowheadsOf, openDrawio } from './drawio-edit';
 import { readDrawio } from './drawio';
 
 const model = (content: string) => `<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>${content}</root></mxGraphModel>`;
@@ -96,6 +96,61 @@ describe('édition draw.io dans le fichier d’origine', () => {
     const [first, second] = await reread(doc.serialize());
     expect(first.nodes.find((n) => n.id === 'b')?.label).toBe('Renommée');
     expect(second.nodes.map((n) => n.label)).toEqual(['Intacte']);
+  });
+
+  test('inverser une liaison échange extrémités, ancres et ordre des points, pas les pointes', async () => {
+    const content = model(box('a', 'Départ', 0, 0) + box('b', 'Arrivée', 300, 0)
+      + `<mxCell id="e" parent="1" edge="1" source="a" target="b" style="html=1;endArrow=block;exitX=1;exitY=0.2;"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="100" y="10"/><mxPoint x="200" y="10"/></Array></mxGeometry></mxCell>`);
+    const doc = openDrawio(bytes(content));
+    const page = await doc.loadPage(0);
+    expect(doc.flipEdge(page, 'e')).toBe(true);
+    const [rereadPage] = await reread(doc.serialize());
+    expect(rereadPage.edges[0]).toMatchObject({
+      source: 'b', target: 'a',
+      points: [{ x: 200, y: 10 }, { x: 100, y: 10 }],
+      style: { entryX: '1', entryY: '0.2', endArrow: 'block' },
+    });
+    expect(rereadPage.edges[0].style.exitX).toBeUndefined();
+  });
+
+  test('régler les pointes de départ et d’arrivée, double flèche comprise', async () => {
+    const doc = openDrawio(bytes(`<diagram>${simpleModel}</diagram>`));
+    const page = await doc.loadPage(0);
+    expect(arrowheadsOf(page.page.edges[0].style)).toEqual({ start: 'none', end: 'classic' });
+    expect(doc.setArrowheads(page, 'l1', { start: 'open', end: 'none' })).toBe(true);
+    const [rereadPage] = await reread(doc.serialize());
+    expect(rereadPage.edges[0].style).toMatchObject({ startArrow: 'open', endArrow: 'none' });
+    expect(doc.setArrowheads(page, 'l1', { start: 'block', end: 'block' })).toBe(true);
+    const [again] = await reread(doc.serialize());
+    expect(again.edges[0].style).toMatchObject({ startArrow: 'block', endArrow: 'block' });
+  });
+
+  test('écrire puis retirer les points de passage d’une liaison', async () => {
+    const doc = openDrawio(bytes(`<diagram>${simpleModel}</diagram>`));
+    const page = await doc.loadPage(0);
+    expect(doc.setEdgePoints(page, 'l1', [{ x: 230, y: -40 }, { x: 230, y: 120 }])).toBe(true);
+    let [rereadPage] = await reread(doc.serialize());
+    expect(rereadPage.edges[0].points).toEqual([{ x: 230, y: -40 }, { x: 230, y: 120 }]);
+    expect(doc.setEdgePoints(page, 'l1', [])).toBe(true);
+    [rereadPage] = await reread(doc.serialize());
+    expect(rereadPage.edges[0].points).toEqual([]);
+    expect(new TextDecoder().decode(doc.serialize())).not.toContain('as="points"');
+  });
+
+  test('une seconde liaison entre les mêmes formes écrit sa voie décalée et un raccord réparti', async () => {
+    const content = model(box('a', 'Départ', 0, 0) + box('b', 'Arrivée', 300, 0) + box('c', 'Autre', 300, 200));
+    const doc = openDrawio(bytes(content));
+    const page = await doc.loadPage(0);
+    const first = doc.addEdge(page, 'a', 'b', '');
+    const second = doc.addEdge(page, 'a', 'b', '');
+    const third = doc.addEdge(page, 'a', 'c', '');
+    const [rereadPage] = await reread(doc.serialize());
+    const byId = new Map(rereadPage.edges.map((e) => [e.id, e]));
+    expect(byId.get(first)?.points).toEqual([{ x: 230, y: 21 }]);
+    expect(byId.get(second)?.points).toEqual([{ x: 230, y: 39 }]);
+    // Éventail depuis « Départ » : la troisième liaison part plus bas sur la face droite.
+    expect(byId.get(third)?.style).toMatchObject({ exitX: '1', exitY: '0.68' });
+    expect(byId.get(first)?.style.exitY).toBeUndefined();
   });
 
   test('un fichier hors format est refusé comme par l’aperçu', () => {

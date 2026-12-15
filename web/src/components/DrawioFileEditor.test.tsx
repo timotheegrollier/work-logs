@@ -106,6 +106,51 @@ test('supprimer une liaison puis une forme fait disparaître leurs cellules', as
   confirm.mockRestore();
 });
 
+test('une liaison se retourne et ses pointes se règlent des deux côtés', async () => {
+  const user = userEvent.setup();
+  const { handleRef } = setup();
+  await screen.findByRole('img', { name: 'Diagramme plan.drawio' });
+
+  await user.click(document.querySelector('[data-edge-id="l1"]')!);
+  expect(screen.getByText(/De « Départ » vers « Arrivée »/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Inverser le sens' }));
+  expect(screen.getByText(/De « Arrivée » vers « Départ »/)).toBeVisible();
+
+  await user.selectOptions(screen.getByLabelText('Pointe au départ'), 'block');
+  await user.selectOptions(screen.getByLabelText('Pointe à l’arrivée'), 'open');
+  const out = new TextDecoder().decode(await handleRef.current!.serialize());
+  expect(out).toMatch(/source="b" target="a"/);
+  expect(out).toContain('startArrow=block');
+  expect(out).toContain('endArrow=open');
+});
+
+test('un point de passage s’ajoute, se glisse, se retire, puis le trajet redevient automatique', async () => {
+  const user = userEvent.setup();
+  const { handleRef } = setup();
+  await screen.findByRole('img', { name: 'Diagramme plan.drawio' });
+
+  await user.click(document.querySelector('[data-edge-id="l1"]')!);
+  await user.click(screen.getByRole('button', { name: 'Ajouter un point' }));
+  const handle = document.querySelector('[data-waypoint-index="0"]')!;
+  expect(handle).not.toBeNull();
+  const beforeX = Number(handle.getAttribute('cx'));
+
+  fireEvent.pointerDown(handle, { button: 0, clientX: 0, clientY: 0 });
+  fireEvent.pointerMove(window, { clientX: 30, clientY: 20 });
+  fireEvent.pointerUp(window);
+  expect(Number(document.querySelector('[data-waypoint-index="0"]')!.getAttribute('cx'))).toBe(beforeX + 30);
+
+  await user.click(screen.getByRole('button', { name: 'Retirer le point' }));
+  expect(document.querySelector('[data-waypoint-index="0"]')).toBeNull();
+
+  await user.click(screen.getByRole('button', { name: 'Ajouter un point' }));
+  expect(document.querySelector('[data-waypoint-index="0"]')).not.toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Trajet automatique' }));
+  expect(document.querySelector('[data-waypoint-index="0"]')).toBeNull();
+  const out = new TextDecoder().decode(await handleRef.current!.serialize());
+  expect(out).not.toContain('as="points"');
+});
+
 test('en lecture seule, l’éditeur rend l’aperçu sans commandes d’édition', async () => {
   setup('Règle d’abord le conflit.');
   const diagram = await screen.findByRole('img', { name: 'Diagramme plan.drawio' });

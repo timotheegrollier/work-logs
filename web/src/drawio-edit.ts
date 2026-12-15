@@ -1,4 +1,4 @@
-import { drawioRoot, pageModel, readModel, xml, type DrawioPage } from './drawio';
+import { drawioRoot, pageModel, readModel, xml, type DrawioPage, type Point } from './drawio';
 
 /**
  * Édition d’un diagramme draw.io issu de ses propres octets.
@@ -71,6 +71,12 @@ export interface DrawioDocument {
   setNodeStyle(editable: EditablePage, id: string, change: { shape?: DrawioShapeChoice; fillColor?: string; strokeColor?: string }): boolean;
   addNode(editable: EditablePage, shape: DrawioShapeChoice, at: { x: number; y: number }, label: string): string;
   addEdge(editable: EditablePage, source: string, target: string, label: string): string;
+  /** Retournement du sens : source et cible échangent, ancres et points suivent. */
+  flipEdge(editable: EditablePage, id: string): boolean;
+  /** Pointes de départ et/ou d'arrivée (`none`, `classic`, `block`, `open`, `diamond`, `oval`…). */
+  setArrowheads(editable: EditablePage, id: string, change: { start?: string; end?: string }): boolean;
+  /** Points de passage en coordonnées du dessin ; un tableau vide rend le trajet automatique. */
+  setEdgePoints(editable: EditablePage, id: string, points: Point[]): boolean;
   removeNode(editable: EditablePage, id: string): boolean;
   removeEdge(editable: EditablePage, id: string): boolean;
 }
@@ -131,6 +137,52 @@ function writeShape(style: string, choice: DrawioShapeChoice): string {
     parts.unshift(choice);
   }
   return parts.join(';') + ';';
+}
+
+/** Pointes proposées dans le panneau d'une liaison. */
+export const ARROWHEADS: { value: string; label: string }[] = [
+  { value: 'none', label: 'Aucune' },
+  { value: 'classic', label: 'Flèche pleine' },
+  { value: 'block', label: 'Bloc' },
+  { value: 'open', label: 'Flèche ouverte' },
+  { value: 'diamond', label: 'Losange' },
+  { value: 'oval', label: 'Ovale' },
+];
+
+/** Les pointes effectives d'une liaison, avec les défauts du lecteur (`none` / `classic`). */
+export function arrowheadsOf(style: Record<string, string>): { start: string; end: string } {
+  return { start: style.startArrow ?? 'none', end: style.endArrow ?? 'classic' };
+}
+
+function tokenValue(style: string, key: string): string | null {
+  const part = style.split(';').find((p) => p.startsWith(key + '='));
+  return part ? part.slice(key.length + 1) : null;
+}
+
+/** Écrit les points de passage en coordonnées relatives au parent de la liaison. */
+function writeEdgePoints(editable: EditablePage, record: CellRecord, points: Point[]) {
+  let geo = record.geo;
+  if (!geo) {
+    geo = record.el.ownerDocument.createElement('mxGeometry');
+    geo.setAttribute('relative', '1');
+    geo.setAttribute('as', 'geometry');
+    record.el.appendChild(geo);
+    record.geo = geo;
+  }
+  const existing = Array.from(geo.children).find((c) => c.localName === 'Array' && c.getAttribute('as') === 'points');
+  existing?.remove();
+  if (!points.length) return;
+  const parent = editable.page.nodes.find((n) => n.id === record.parent);
+  const base = { x: parent?.x ?? 0, y: parent?.y ?? 0 };
+  const array = geo.ownerDocument.createElement('Array');
+  array.setAttribute('as', 'points');
+  for (const point of points) {
+    const mxPoint = geo.ownerDocument.createElement('mxPoint');
+    mxPoint.setAttribute('x', fmt(point.x - base.x));
+    mxPoint.setAttribute('y', fmt(point.y - base.y));
+    array.appendChild(mxPoint);
+  }
+  geo.appendChild(array);
 }
 
 function layerId(cells: Map<string, CellRecord>): string {
@@ -277,13 +329,32 @@ export function openDrawio(bytes: Uint8Array): DrawioDocument {
       const id = freshId(cells, 'wl-lien');
       const document_ = model.ownerDocument;
       const cell = document_.createElement('mxCell');
+      const layer = layerId(cells);
       cell.setAttribute('id', id);
-      cell.setAttribute('parent', layerId(cells));
+      cell.setAttribute('parent', layer);
       cell.setAttribute('edge', '1');
       cell.setAttribute('source', source);
       cell.setAttribute('target', target);
       if (label) cell.setAttribute('value', label.split('\n').map(escapeHtml).join('<br>'));
-      cell.setAttribute('style', `edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#6C8EBF;fontColor=#12314E;`);
+      let style = `edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#6C8EBF;fontColor=#12314E;`;
+      const page = editable.page;
+      const byId = new Map(page.nodes.map((n) => [n.id, n]));
+      const srcNode = byId.get(source), tgtNode = byId.get(target);
+      const centerOf = (n?: { x: number; y: number; width: number; height: number }) => n ? { x: n.x + n.width / 2, y: n.y + n.height / 2 } : null;
+      // Éventail : quand la source ou la cible a déjà des liaisons, un raccord décalé
+      // est écrit dans le fichier pour que draw.io aussi sépare les départs.
+      if (srcNode && tgtNode && source !== target) {
+        const spread = [0.5, 0.32, 0.68, 0.18, 0.82, 0.42, 0.58, 0.12, 0.88];
+        const pick = (count: number) => spread[Math.min(count, spread.length - 1)];
+        const sc = centerOf(srcNode)!, tc = centerOf(tgtNode)!;
+        const dx = tc.x - sc.x, dy = tc.y - sc.y;
+        const horizontal = Math.abs(dx) >= Math.abs(dy);
+        const outCount = page.edges.filter((e) => e.source === source).length;
+        const inCount = page.edges.filter((e) => e.target === target).length;
+        if (outCount > 0) style += horizontal ? `exitX=${dx >= 0 ? 1 : 0};exitY=${pick(outCount)};` : `exitX=${pick(outCount)};exitY=${dy >= 0 ? 1 : 0};`;
+        if (inCount > 0) style += horizontal ? `entryX=${dx >= 0 ? 0 : 1};entryY=${pick(inCount)};` : `entryX=${pick(inCount)};entryY=${dy >= 0 ? 0 : 1};`;
+      }
+      cell.setAttribute('style', style);
       const geo = document_.createElement('mxGeometry');
       geo.setAttribute('width', '50');
       geo.setAttribute('height', '50');
@@ -291,9 +362,90 @@ export function openDrawio(bytes: Uint8Array): DrawioDocument {
       geo.setAttribute('as', 'geometry');
       cell.appendChild(geo);
       rootEl.appendChild(cell);
+      // Liaisons parallèles sans point de passage : une voie décalée par liaison,
+      // écrite dans le fichier, pour ne pas se superposer là non plus.
+      const parallels = page.edges.filter((e) => e.source && e.target && e.source !== e.target && !e.points.length
+        && ((e.source === source && e.target === target) || (e.source === target && e.target === source)));
+      if (parallels.length && srcNode && tgtNode && source !== target) {
+        const lanePoint = (fromId: string, toId: string, offset: number): Point | null => {
+          const a = centerOf(byId.get(fromId)), b = centerOf(byId.get(toId));
+          if (!a || !b) return null;
+          const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy);
+          if (!length) return null;
+          return { x: (a.x + b.x) / 2 + (-dy / length) * offset, y: (a.y + b.y) / 2 + (dx / length) * offset };
+        };
+        const group = [...parallels.map((e) => e.id), id];
+        group.forEach((edgeId, i) => {
+          const existing = parallels.find((e) => e.id === edgeId);
+          const record: CellRecord = existing ? cells.get(edgeId)! : { id, el: cell, geo, wrapper: cell, parent: layer };
+          if (!record) return;
+          const point = lanePoint(existing?.source ?? source, existing?.target ?? target, (i - (group.length - 1) / 2) * 18);
+          if (point) writeEdgePoints(editable, record, [point]);
+        });
+      }
       handleOf(editable).dirty = true;
       this.refresh(editable);
       return id;
+    },
+
+    flipEdge(editable, id) {
+      const record = cellsOf(editable.model).get(id);
+      const edge = editable.page.edges.find((e) => e.id === id);
+      if (!record || !edge) return false;
+      const el = record.el;
+      const source = el.getAttribute('source'), target = el.getAttribute('target');
+      if (target === null) el.removeAttribute('source'); else el.setAttribute('source', target);
+      if (source === null) el.removeAttribute('target'); else el.setAttribute('target', source);
+      // Les ancres appartiennent à une extrémité : départ et arrivée échangent.
+      let style = el.getAttribute('style') || '';
+      const swaps: [string, string][] = [['exitX', 'entryX'], ['exitY', 'entryY'], ['exitDx', 'entryDx'], ['exitDy', 'entryDy']];
+      const values = swaps.map(([a, b]) => [tokenValue(style, a), tokenValue(style, b)]);
+      swaps.forEach(([a, b], i) => {
+        style = setToken(style, a, values[i][1]);
+        style = setToken(style, b, values[i][0]);
+      });
+      el.setAttribute('style', style);
+      const geo = record.geo;
+      if (geo) {
+        const ends = ['sourcePoint', 'targetPoint'].map((role) =>
+          Array.from(geo.children).find((c) => c.localName === 'mxPoint' && c.getAttribute('as') === role));
+        const coords = ends.map((end) => end ? { x: end.getAttribute('x'), y: end.getAttribute('y') } : null);
+        ends.forEach((end) => end?.remove());
+        coords.forEach((coord, i) => {
+          if (!coord) return;
+          const point = geo.ownerDocument.createElement('mxPoint');
+          if (coord.x !== null) point.setAttribute('x', coord.x);
+          if (coord.y !== null) point.setAttribute('y', coord.y);
+          point.setAttribute('as', i === 0 ? 'targetPoint' : 'sourcePoint');
+          geo.appendChild(point);
+        });
+        const array = Array.from(geo.children).find((c) => c.localName === 'Array' && c.getAttribute('as') === 'points');
+        if (array) for (const mxPoint of [...array.children].reverse()) array.appendChild(mxPoint);
+      }
+      handleOf(editable).dirty = true;
+      this.refresh(editable);
+      return true;
+    },
+
+    setArrowheads(editable, id, change) {
+      const record = cellsOf(editable.model).get(id);
+      if (!record || !editable.page.edges.some((e) => e.id === id)) return false;
+      let style = record.el.getAttribute('style') || '';
+      if (change.start !== undefined) style = setToken(style, 'startArrow', change.start);
+      if (change.end !== undefined) style = setToken(style, 'endArrow', change.end);
+      record.el.setAttribute('style', style);
+      handleOf(editable).dirty = true;
+      this.refresh(editable);
+      return true;
+    },
+
+    setEdgePoints(editable, id, points) {
+      const record = cellsOf(editable.model).get(id);
+      if (!record || !editable.page.edges.some((e) => e.id === id)) return false;
+      writeEdgePoints(editable, record, points);
+      handleOf(editable).dirty = true;
+      this.refresh(editable);
+      return true;
     },
 
     removeNode(editable, id) {

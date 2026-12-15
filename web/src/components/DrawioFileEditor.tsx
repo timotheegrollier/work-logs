@@ -1,9 +1,10 @@
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Drawing, DrawioView } from './DrawioView';
 import {
-  drawioDraftBytes, openDrawio, pageCenter, shapeChoiceOf, SHAPE_CHOICES,
+  ARROWHEADS, arrowheadsOf, drawioDraftBytes, openDrawio, pageCenter, shapeChoiceOf, SHAPE_CHOICES,
   type DrawioDocument, type DrawioDraft, type DrawioShapeChoice, type EditablePage,
 } from '../drawio-edit';
+import { connector, edgeRoutings } from '../drawio-path';
 import type { DrawioEdge, DrawioNode, DrawioPage } from '../drawio';
 import type { FileEditorProps } from '../file-formats';
 
@@ -36,7 +37,7 @@ function colorValue(raw: string | undefined, fallback: string): string {
   return fallback;
 }
 
-type Selection = { kind: 'node' | 'edge'; id: string } | null;
+type Selection = { kind: 'node' | 'edge'; id: string; waypoint?: number | null } | null;
 
 /**
  * `.drawio` éditable dans WorkLogs, pièce jointe comme dossier partagé.
@@ -200,6 +201,42 @@ export function DrawioFileEditor({ name, bytes, initialDraft, readOnly, onEdit, 
     if (currentDoc.setNodeBox(current, node.id, { x: node.x + delta.x, y: node.y + delta.y })) committed();
   };
 
+  const pressWaypoint = (edgeId: string, index: number, event: React.PointerEvent) => {
+    setSelection({ kind: 'edge', id: edgeId, waypoint: index });
+    if (event.button !== 0) return;
+    const current = editableRef.current;
+    if (!current) return;
+    const edge = current.page.edges.find((e) => e.id === edgeId);
+    const origin = edge?.points[index];
+    if (!edge || !origin) return;
+    const started = {
+      clientX: event.clientX, clientY: event.clientY,
+      origin: { ...origin }, points: edge.points.map((p) => ({ ...p })), moved: false,
+    };
+    const move = (moveEvent: PointerEvent) => {
+      const now = editableRef.current;
+      const currentDoc = docRef.current;
+      if (!now || !currentDoc) return;
+      const delta = svgDelta(moveEvent.clientX - started.clientX, moveEvent.clientY - started.clientY);
+      if (!started.moved) {
+        if (Math.abs(delta.x) < 0.001 && Math.abs(delta.y) < 0.001) return;
+        started.moved = true;
+        remember();
+      }
+      const next = started.points.map((p, i) => (i === index ? { x: started.origin.x + delta.x, y: started.origin.y + delta.y } : p));
+      if (currentDoc.setEdgePoints(now, edgeId, next)) setEditable({ ...now });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (started.moved) onEdit();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
   const addForme = () => {
     const current = editableRef.current;
     const currentDoc = docRef.current;
@@ -236,6 +273,55 @@ export function DrawioFileEditor({ name, bytes, initialDraft, readOnly, onEdit, 
   const level = ZOOMS.indexOf(zoom);
   const selectedNode = selection?.kind === 'node' ? page?.nodes.find((n) => n.id === selection.id) : undefined;
   const selectedEdge = selection?.kind === 'edge' ? page?.edges.find((e) => e.id === selection.id) : undefined;
+
+  /** Le trajet affiché d'une liaison, pour y insérer un point sur son plus long segment. */
+  const routePointsOf = (edge: DrawioEdge) => {
+    const route = connector(edge, new Map((page?.nodes ?? []).map((n) => [n.id, n])), page ? edgeRoutings(page).get(edge.id) : undefined);
+    if (!route) return [];
+    const numbers = route.d.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+    const points = [];
+    for (let i = 0; i + 1 < numbers.length; i += 2) points.push({ x: numbers[i], y: numbers[i + 1] });
+    return points;
+  };
+  const addPointToEdge = () => {
+    const current = editableRef.current; const currentDoc = docRef.current;
+    if (!current || !currentDoc || !selectedEdge) return;
+    const route = routePointsOf(selectedEdge);
+    if (route.length < 2) return;
+    let segment = 0, longest = -1;
+    for (let i = 1; i < route.length; i++) {
+      const length = Math.hypot(route[i].x - route[i - 1].x, route[i].y - route[i - 1].y);
+      if (length > longest) { longest = length; segment = i - 1; }
+    }
+    const middle = { x: (route[segment].x + route[segment + 1].x) / 2, y: (route[segment].y + route[segment + 1].y) / 2 };
+    remember();
+    const points = selectedEdge.points.map((p) => ({ ...p }));
+    points.splice(segment, 0, middle);
+    if (currentDoc.setEdgePoints(current, selectedEdge.id, points)) {
+      setSelection({ kind: 'edge', id: selectedEdge.id, waypoint: segment });
+      committed();
+    }
+  };
+  const removeWaypoint = () => {
+    const current = editableRef.current; const currentDoc = docRef.current;
+    const index = selection?.kind === 'edge' ? selection.waypoint : null;
+    if (!current || !currentDoc || !selectedEdge || index === null || index === undefined) return;
+    remember();
+    const points = selectedEdge.points.filter((_, i) => i !== index);
+    if (currentDoc.setEdgePoints(current, selectedEdge.id, points)) {
+      setSelection({ kind: 'edge', id: selectedEdge.id, waypoint: null });
+      committed();
+    }
+  };
+  const clearEdgePoints = () => {
+    const current = editableRef.current; const currentDoc = docRef.current;
+    if (!current || !currentDoc || !selectedEdge) return;
+    remember();
+    if (currentDoc.setEdgePoints(current, selectedEdge.id, [])) {
+      setSelection({ kind: 'edge', id: selectedEdge.id, waypoint: null });
+      committed();
+    }
+  };
 
   return (
     <div className="drawio-view drawio-editor">
@@ -289,9 +375,11 @@ export function DrawioFileEditor({ name, bytes, initialDraft, readOnly, onEdit, 
                   {page && <Drawing page={page} editing={{
                     selectedKind: selection?.kind ?? null,
                     selectedId: selection?.id ?? null,
+                    selectedWaypoint: selection?.kind === 'edge' ? selection.waypoint ?? null : null,
                     onNodePress: pressNode,
                     onNodeSelect: (node) => setSelection({ kind: 'node', id: node.id }),
-                    onEdgePress: (id) => setSelection({ kind: 'edge', id }),
+                    onEdgePress: (id) => setSelection({ kind: 'edge', id, waypoint: null }),
+                    onWaypointPress: pressWaypoint,
                     onNodeKey: keyNode,
                   }} />}
                 </svg>
@@ -333,6 +421,7 @@ export function DrawioFileEditor({ name, bytes, initialDraft, readOnly, onEdit, 
               )}
               {selectedEdge && (
                 <SelectionPanel key={`${pageIndex}:edge:${selectedEdge.id}:${docVersion}`} edge={selectedEdge} nodes={page?.nodes ?? []}
+                  waypointSelected={selection?.waypoint !== null && selection?.waypoint !== undefined}
                   onApply={(label) => {
                     const current = editableRef.current; const currentDoc = docRef.current;
                     if (!current || !currentDoc) return;
@@ -340,6 +429,21 @@ export function DrawioFileEditor({ name, bytes, initialDraft, readOnly, onEdit, 
                     currentDoc.setLabel(current, 'edge', selectedEdge.id, label);
                     committed();
                   }}
+                  onFlip={() => {
+                    const current = editableRef.current; const currentDoc = docRef.current;
+                    if (!current || !currentDoc) return;
+                    remember();
+                    if (currentDoc.flipEdge(current, selectedEdge.id)) committed();
+                  }}
+                  onArrowhead={(side, value) => {
+                    const current = editableRef.current; const currentDoc = docRef.current;
+                    if (!current || !currentDoc) return;
+                    remember();
+                    if (currentDoc.setArrowheads(current, selectedEdge.id, side === 'start' ? { start: value } : { end: value })) committed();
+                  }}
+                  onAddPoint={addPointToEdge}
+                  onRemovePoint={removeWaypoint}
+                  onClearPoints={clearEdgePoints}
                   onRemove={removeSelection} />
               )}
             </>}
@@ -352,10 +456,16 @@ function SelectionPanel(props: {
   node?: DrawioNode;
   edge?: DrawioEdge;
   nodes: DrawioNode[];
+  waypointSelected?: boolean;
   onApply(label: string, box?: { x: number; y: number; width: number; height: number }): void;
   onShape?(shape: DrawioShapeChoice): void;
   onColor?(change: { fillColor?: string; strokeColor?: string }): void;
   onLink?(target: string): void;
+  onFlip?(): void;
+  onArrowhead?(side: 'start' | 'end', value: string): void;
+  onAddPoint?(): void;
+  onRemovePoint?(): void;
+  onClearPoints?(): void;
   onRemove(): void;
 }) {
   const { node, edge, nodes, onApply, onRemove } = props;
@@ -368,6 +478,11 @@ function SelectionPanel(props: {
   const choice = node ? shapeChoiceOf(node.style) : 'original';
   const [shape, setShape] = useState<string>(choice);
   const [target, setTarget] = useState(() => nodes.find((n) => n.id !== node?.id)?.id ?? '');
+  const heads = edge ? arrowheadsOf(edge.style) : { start: 'none', end: 'classic' };
+  const arrowOptions = (currentValue: string) => <>
+    {!ARROWHEADS.some((option) => option.value === currentValue) && <option value={currentValue} disabled>Personnalisée ({currentValue})</option>}
+    {ARROWHEADS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+  </>;
   const isImage = Boolean(node && (node.style.shape === 'image' || node.style.image));
   const others = node ? nodes.filter((n) => n.id !== node.id) : [];
   const nameOf = (id?: string) => nodes.find((n) => n.id === id)?.label || id || '—';
@@ -425,6 +540,27 @@ function SelectionPanel(props: {
           {isImage && <p className="drawio-link-summary">Image intégrée : déplacement et texte seulement.</p>}
         </>
       )}
+      {edge && props.onArrowhead && (
+        <>
+          <label>
+            Pointe au départ
+            <select aria-label="Pointe au départ" value={heads.start} onChange={(e) => props.onArrowhead?.('start', e.target.value)}>
+              {arrowOptions(heads.start)}
+            </select>
+          </label>
+          <label>
+            Pointe à l’arrivée
+            <select aria-label="Pointe à l’arrivée" value={heads.end} onChange={(e) => props.onArrowhead?.('end', e.target.value)}>
+              {arrowOptions(heads.end)}
+            </select>
+          </label>
+          <p className="drawio-link-summary">
+            {edge.points.length
+              ? `${edge.points.length} point${edge.points.length > 1 ? 's' : ''} de passage : glisse les cercles sur le schéma pour plier la flèche.`
+              : 'Trajet automatique : « Ajouter un point » pose un premier coude que tu pourras glisser.'}
+          </p>
+        </>
+      )}
       <span className="drawio-inspector-actions">
         <button type="button" className="task-primary" onClick={apply}>Appliquer</button>
         {node && props.onLink && others.length > 0 && (
@@ -438,6 +574,10 @@ function SelectionPanel(props: {
             <button type="button" className="ghost" disabled={!target} onClick={() => props.onLink?.(target)}>Ajouter la liaison</button>
           </>
         )}
+        {edge && props.onFlip && <button type="button" className="ghost" onClick={props.onFlip}>Inverser le sens</button>}
+        {edge && props.onAddPoint && <button type="button" className="ghost" onClick={props.onAddPoint}>Ajouter un point</button>}
+        {edge && props.onRemovePoint && props.waypointSelected && <button type="button" className="ghost" onClick={props.onRemovePoint}>Retirer le point</button>}
+        {edge && props.onClearPoints && edge.points.length > 0 && <button type="button" className="ghost" onClick={props.onClearPoints}>Trajet automatique</button>}
         <button type="button" className="ghost danger" onClick={onRemove}>{node ? 'Supprimer la forme' : 'Supprimer la liaison'}</button>
       </span>
     </fieldset>

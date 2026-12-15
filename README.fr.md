@@ -82,7 +82,7 @@ http://localhost:8410. Application desktop : `npm run desktop`.
 | **Imprimer** (ou `Ctrl+P`) | sort l'entrée seule, mise en page propre, prête pour un PDF |
 | 📎 **Joindre un fichier** | attache un document à l'entrée ouverte |
 | 👁 **Aperçu** | lit le fichier dans WorkLogs (image, PDF, texte) sans le télécharger |
-| Cliquer sur un fichier **.drawio** joint ou partagé | ouvre le diagramme dans un éditeur simple : déplace les formes (ou flèches du clavier), modifie texte, forme et couleurs, ajoute formes et liaisons, annule/rétablis. Enregistre une copie modifiée (pièce jointe) ou sur le partage ; les pages non touchées restent telles quelles dans le fichier |
+| Cliquer sur un fichier **.drawio** joint ou partagé | ouvre le diagramme dans un éditeur simple : déplace les formes (ou flèches du clavier), modifie texte, forme et couleurs, ajoute formes et liaisons, annule/rétablis. Les liaisons se retournent, leurs pointes de départ et d'arrivée se règlent séparément, et leur trajet se plie avec des points déplaçables ; le trajet automatique évite les autres formes et les liaisons parallèles se décalent. Enregistre une copie modifiée (pièce jointe) ou sur le partage ; les pages non touchées restent telles quelles dans le fichier |
 | Taper + `Entrée` dans « Nouvelle tâche » | crée et ouvre une note de tâche, visible aussi dans la colonne À faire |
 | Cocher une carte · la glisser | la termine · la change de colonne |
 | Clic sur un projet | filtre **le journal et les tâches** en même temps |

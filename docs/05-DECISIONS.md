@@ -4487,3 +4487,37 @@ cinquante états du document.
   (sélection, texte et couleurs, clavier, glisser, ajout et liaison, annuler/rétablir,
   suppression, lecture seule), `e2e/drawio.spec.ts` (copie modifiée d’une pièce jointe avec
   original téléchargé intact, modification et envoi sur le partage).
+
+## 109. Flèches draw.io réglables : sens, pointes, trajet — 2026-12-15
+
+Retour d’usage de §108 : « je n’arrive pas à flécher correctement mon schéma ». Le panneau
+d’une liaison gagne trois réglages, tous écrits dans les jetons et la géométrie du fichier
+(`drawio-edit.ts`), donc relus tels quels par draw.io :
+
+- **Inverser le sens** échange `source`/`target`, les ancres `exit*`/`entry*` (Dx, Dy
+  compris), les points `sourcePoint`/`targetPoint` et l’ordre des points de passage. Les
+  jetons `startArrow`/`endArrow` restent en place : la pointe qui était en fin vise alors
+  l’autre forme.
+- **Pointe au départ / à l’arrivée** écrivent `startArrow`/`endArrow` séparément
+  (`none`, `classic`, `block`, `open`, `diamond`, `oval`, valeur d’origine inconnue
+  conservée en lecture seule). La double flèche est deux réglages ; le défaut du lecteur
+  (départ `none`, arrivée `classic`) reste celui d’une liaison sans jeton.
+- **Points de passage** : « Ajouter un point » insère le milieu du plus long segment du
+  trajet affiché (réglages de répartition compris), les cercles se glissent comme les
+  formes, « Retirer le point » ôte le cercle sélectionné, « Trajet automatique » vide le
+  tableau de points.
+
+Le routage automatique sans point imposé (`drawio-path.ts`) essaie plusieurs coudes —
+historique d’abord, fractions, puis pourtours — et retient le moins long qui ne traverse
+aucune autre forme (pénalité par traversée, extrémités sur le contour ou sur les ancres
+imposées). Les **liaisons parallèles** entre les mêmes formes sont décalées (perpendiculairement
+en aperçu ; voie écrite en point de passage quand l’éditeur les crée), et les liaisons d’une
+même forme vers le même côté se **répartissent le long de la face** en aperçu, avec ancre
+écrite à la création quand la forme a déjà des liaisons. Les points imposés du fichier et les
+liaisons sans extrémité gardent leur trajet d’origine.
+
+- Tests : `drawio-path.test.ts` (contournement d’une forme médiane, décalages parallèles,
+  répartition en éventail, cas historiques inchangés), `drawio-edit.test.ts` (inversion,
+  pointes, points écrits/retirés, voie parallèle et ancre d’éventail à la création),
+  `DrawioFileEditor.test.tsx` (retournement et pointes au panneau, ajout/glisser/retrait de
+  point), `e2e/drawio.spec.ts` (mêmes gestes sur le fichier enregistré en copie).

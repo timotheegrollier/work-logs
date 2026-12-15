@@ -1,6 +1,6 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { readDrawio, type DrawioNode, type DrawioPage } from '../drawio';
-import { connector, numberIn } from '../drawio-path';
+import { connector, edgeRoutings, numberIn } from '../drawio-path';
 
 const ZOOMS = [50, 75, 100, 125, 150, 200, 300, 400, 600, 800, 1200, 1600];
 type Style = DrawioNode['style'];
@@ -110,9 +110,11 @@ function shape({ width: w, height: h, style: s }: DrawioNode) {
 export interface DrawioEditing {
   selectedKind: 'node' | 'edge' | null;
   selectedId: string | null;
+  selectedWaypoint?: number | null;
   onNodePress(node: DrawioNode, event: React.PointerEvent): void;
   onNodeSelect(node: DrawioNode): void;
   onEdgePress(edgeId: string, event: React.PointerEvent): void;
+  onWaypointPress?(edgeId: string, index: number, event: React.PointerEvent): void;
   onNodeKey(node: DrawioNode, event: React.KeyboardEvent): void;
 }
 
@@ -157,10 +159,11 @@ function Arrow({ id, type, stroke }: { id: string; type: string; stroke: string 
 export const Drawing = memo(function Drawing({ page, editing }: { page: DrawioPage; editing?: DrawioEditing }) {
   const prefix = useId();
   const nodes = new Map(page.nodes.map(node => [node.id, node]));
+  const routings = edgeRoutings(page);
   return <>
     {page.nodes.map(node => <Vertex key={node.id} node={node} editing={editing} />)}
     {page.edges.map((edge, index) => {
-      const route = connector(edge, nodes);
+      const route = connector(edge, nodes, routings.get(edge.id));
       if (!route) return null;
       const start = edge.style.startArrow ?? 'none', end = edge.style.endArrow ?? 'classic';
       const attrs = pen(edge.style);
@@ -176,6 +179,11 @@ export const Drawing = memo(function Drawing({ page, editing }: { page: DrawioPa
         {editing && <path d={route.d} fill="none" stroke="transparent" strokeWidth={14} className="drawio-edge-hit"
           data-edge-id={edge.id} onPointerDown={(event) => editing.onEdgePress(edge.id, event)} />}
         <Label text={edge.label} style={edge.style} edge {...route.label} />
+        {editing?.selectedKind === 'edge' && editing.selectedId === edge.id && edge.points.map((point, waypoint) => (
+          <circle key={waypoint} cx={point.x} cy={point.y} r={7} fill="#fff" stroke="#2563eb" strokeWidth={2}
+            className="drawio-waypoint" data-waypoint-index={waypoint}
+            onPointerDown={(event) => { event.stopPropagation(); editing.onWaypointPress?.(edge.id, waypoint, event); }} />
+        ))}
       </g>;
     })}
   </>;

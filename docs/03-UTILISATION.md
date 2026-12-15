@@ -217,7 +217,13 @@ pas décodés — l'aperçu le dit franchement et renvoie au téléchargement. U
 s'ouvre dans le même dialogue, en édition simple (§107 et §108 des décisions) : glisser les
 formes ou les déplacer aux flèches du clavier, texte, position, taille, forme et couleurs dans
 le panneau de la forme sélectionnée, ajout d'une forme ou d'une liaison, **Annuler** /
-**Rétablir**. Une pièce jointe s'enregistre en **copie modifiée** ; dans le dossier partagé, le
+**Rétablir**. Une liaison se retourne (**Inverser le sens**), ses pointes de départ et
+d'arrivée se règlent séparément (aucune, flèche, bloc, ouverte, losange, ovale — la double
+flèche est donc deux réglages), et son trajet se plie par **Ajouter un point** : les cercles
+sur le schéma se glissent, **Retirer le point** les ôte un à un et **Trajet automatique**
+revient au calcul. Sans point imposé, le trajet orthogonal contourne les autres formes
+quand il le peut ; plusieurs liaisons entre les mêmes formes se décalent, et les départs
+d'une même forme se répartissent le long de sa face. Une pièce jointe s'enregistre en **copie modifiée** ; dans le dossier partagé, le
 brouillon reste sur cet ordinateur et **Enregistrer sur le partage** envoie la nouvelle version,
 comme les autres fichiers éditables. Les formes très spéciales (images intégrées, couloirs)
 gardent un aperçu simplifié et une édition réduite au déplacement et au texte.

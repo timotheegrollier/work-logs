@@ -1,5 +1,20 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Flèches draw.io réglables : sens, pointes, trajet — 2026-12-15, v0.110.0
+
+- Une liaison sélectionnée se **retourne** (Inverser le sens), ses pointes de départ et
+  d’arrivée se règlent séparément — la double flèche est deux réglages — et son trajet se
+  plie par **Ajouter un point** : les cercles se glissent sur le schéma, se retirent un à
+  un, et **Trajet automatique** revient au calcul.
+- Sans point imposé, le trajet orthogonal contourne les autres formes quand il le peut
+  (plusieurs coudes candidats départagés par longueur et traversées). Les liaisons
+  parallèles entre les mêmes formes se décalent, celles d’une même forme se répartissent
+  le long de sa face ; à la création, la voie décalée et l’ancre répartie sont écrites
+  dans le fichier.
+- `./scripts/check.sh` passe avec **2 507 tests** dont un échec attendu. Tests :
+  `drawio-path.test.ts`, `drawio-edit.test.ts`, `DrawioFileEditor.test.tsx`,
+  `e2e/drawio.spec.ts`. Voir §109 des décisions.
+
 ## Modifier un schéma draw.io dans WorkLogs — 2026-12-15, v0.109.0
 
 - Cliquer sur un `.drawio` ou `.drawio.xml` joint ou partagé ouvre désormais un éditeur

@@ -4995,6 +4995,12 @@ div.google-preserved {
 .drawio-editor .drawio-edge-hit {
   cursor: pointer;
 }
+.drawio-editor .drawio-waypoint {
+  cursor: grab;
+}
+.drawio-editor .drawio-waypoint:active {
+  cursor: grabbing;
+}
 .drawio-addform {
   display: inline-flex;
   align-items: end;

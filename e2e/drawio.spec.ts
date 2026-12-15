@@ -150,6 +150,11 @@ test('un .drawio joint se modifie et s’enregistre en copie, l’original intac
     await viewer.getByRole('button', { name: 'Forme Devis reçu' }).click();
     await viewer.getByRole('button', { name: 'Ajouter la liaison' }).click();
     await expect(viewer.getByText(/Liaison sélectionnée/)).toBeVisible();
+    await viewer.getByRole('button', { name: 'Inverser le sens' }).click();
+    await expect(viewer.getByText(/vers « Devis reçu »/)).toBeVisible();
+    await viewer.getByLabel('Pointe à l’arrivée').selectOption('block');
+    await viewer.getByRole('button', { name: 'Ajouter un point' }).click();
+    await expect(viewer.locator('[data-waypoint-index="0"]')).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('drawio-edition.png') });
 
     await viewer.getByRole('button', { name: 'Enregistrer une copie modifiée' }).click();
@@ -162,6 +167,9 @@ test('un .drawio joint se modifie et s’enregistre en copie, l’original intac
     expect(saved.suggestedFilename()).toBe(copyName);
     const savedText = fs.readFileSync(await saved.path(), 'utf8');
     expect(savedText).toContain('Devis reçu');
+    expect(savedText).toMatch(/source="b" target="a"/);
+    expect(savedText).toContain('endArrow=block');
+    expect(savedText).toContain('as="points"');
     expect(savedText).toContain(deflateRawSync(encodeURIComponent(invoice)).toString('base64'));
     await copiedViewer.getByRole('button', { name: 'Fermer' }).click();
 
