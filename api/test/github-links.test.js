@@ -296,7 +296,7 @@ function overviewFixture(responses) {
 
 test('l’aperçu d’un dépôt relié donne description, arborescence bornée et extrait de README', async () => {
   const files = [...Array.from({ length: 80 }, (_, index) => ({ name: `f${index}.js`, type: 'file' })), { name: 'src', type: 'dir' }];
-  const { calls, execFile } = overviewFixture([metadata, files, textFile('# Déploiement\n' + 'x'.repeat(20_000))]);
+  const { calls, execFile } = overviewFixture([metadata, files, textFile('# Déploiement\n' + 'x'.repeat(20_000)), [{ name: 'main' }, { name: 'preprod' }]]);
   const overview = createGithubOverviewReader({ execFile });
   const result = await overview('Murgat-Ingenierie/deployer');
   assert.equal(result.repo, 'Murgat-Ingenierie/deployer');
@@ -306,22 +306,25 @@ test('l’aperçu d’un dépôt relié donne description, arborescence bornée 
   assert.match(result.readme, /# Déploiement/);
   assert.ok(result.readme.length <= 16_000);
   assert.equal(result.tree.length, 60);
+  assert.deepEqual(result.branches, ['main', 'preprod']);
   assert.deepEqual(calls, [
     '/repos/Murgat-Ingenierie/deployer',
     '/repos/Murgat-Ingenierie/deployer/contents?ref=main',
     '/repos/Murgat-Ingenierie/deployer/readme?ref=main',
+    '/repos/Murgat-Ingenierie/deployer/branches?per_page=100',
   ]);
 });
 
 test('l’aperçu tolère un README absent mais refuse un dépôt invalide avant gh', async () => {
-  const { calls, execFile } = overviewFixture([{ ...metadata, private: false, description: null }, [], missing()]);
+  const { calls, execFile } = overviewFixture([{ ...metadata, private: false, description: null }, [], missing(), []]);
   const overview = createGithubOverviewReader({ execFile });
   const result = await overview('a/b');
   assert.equal(result.readme, null);
   assert.equal(result.description, null);
   assert.deepEqual(result.tree, []);
+  assert.deepEqual(result.branches, []);
   await assert.rejects(overview('pas un dépôt'), { code: 'GITHUB_INVALID_REPO', status: 400 });
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
 });
 
 test('la lecture d’un fichier du dépôt relié suit sa branche par défaut et borne l’extrait', async () => {
@@ -334,6 +337,21 @@ test('la lecture d’un fichier du dépôt relié suit sa branche par défaut et
   assert.deepEqual(calls, [
     '/repos/Murgat-Ingenierie/deployer',
     '/repos/Murgat-Ingenierie/deployer/contents/src/app.js?ref=main',
+  ]);
+});
+
+test('un chemin de dossier est listé, noms seuls, plutôt que lu comme un fichier', async () => {
+  const { calls, execFile } = overviewFixture([metadata, [{ name: 'app.js', type: 'file' }, { name: 'lib', type: 'dir' }]]);
+  const file = createGithubFileReader({ execFile });
+  const result = await file('Murgat-Ingenierie/deployer', 'src/components/');
+  assert.equal(result.path, 'src/components');
+  assert.match(result.text, /Contenu de src\/components/);
+  assert.match(result.text, /Fichier "app\.js"/);
+  assert.match(result.text, /Dossier "lib"/);
+  assert.match(result.text, /noms uniquement/);
+  assert.deepEqual(calls, [
+    '/repos/Murgat-Ingenierie/deployer',
+    '/repos/Murgat-Ingenierie/deployer/contents/src/components?ref=main',
   ]);
 });
 

@@ -741,11 +741,16 @@ dépôt avec son nom `propriétaire/dépôt` ou son adresse GitHub. Le bouton **
 permet de choisir ou de connecter un compte GitHub CLI.
 
 Le dépôt relié sert aussi l’IA de l’application desktop : les demandes du projet
-reçoivent sa description, son arborescence racine et un extrait de son README (lus par
-`gh` sur cet ordinateur, en cache court), et l’assistant lit en plus le contenu des
-fichiers que tu nommes dans ta demande — par exemple « regarde dans `web/src/foo.ts` ».
-La PWA n’a pas accès à `gh` : GitHub y reste indisponible et les demandes se font sans
-ces éléments, comme avant.
+reçoivent sa description, son arborescence racine, ses branches présentes sur GitHub —
+pas les clones locaux, que l’application ne connaît pas — et un extrait de son README
+(lus par `gh` sur cet ordinateur, en cache court), et l’assistant lit en plus le contenu
+des fichiers ou la liste des dossiers que tu nommes dans ta demande — par exemple
+« regarde dans `web/src/foo.ts` » ou « que contient `web/src/components/` ».
+Quand ta demande nomme les pull requests, les tickets, les commits, les Actions ou les
+versions, il consulte aussi cette rubrique du dépôt (huit éléments récents au plus par
+rubrique, deux rubriques au plus) : « montre-moi les PR ouvertes du projet MM ».
+Ces lectures sont bornées et en lecture seule ; aucune écriture GitHub ne part de l’assistant. La PWA n’a pas accès à `gh` : GitHub y reste indisponible et les
+demandes se font sans ces éléments, comme avant.
 
 Les cinq rubriques affichent les pull requests, les Actions, les issues, les commits et les
 versions. La recherche porte sur les éléments chargés dans la rubrique. Elle retrouve notamment

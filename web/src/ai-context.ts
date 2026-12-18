@@ -175,7 +175,7 @@ export async function githubOverviewFor(project: Pick<Project, 'id' | 'github_re
   if (hit && Date.now() - hit.at < GITHUB_OVERVIEW_TTL) return hit.value;
   try {
     const overview = await api.githubOverview(project.id);
-    const value = { repo: overview.repo, description: overview.description, readme: overview.readme, tree: overview.tree };
+    const value = { repo: overview.repo, description: overview.description, readme: overview.readme, tree: overview.tree, branches: overview.branches };
     githubOverviewCache.set(key, { at: Date.now(), value });
     return value;
   } catch { return undefined; }

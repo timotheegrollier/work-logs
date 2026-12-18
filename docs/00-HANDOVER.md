@@ -1,5 +1,20 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Assistant : tout GitHub consultable à la demande — 2026-12-18, v0.113.2
+
+- L’aperçu du dépôt relié comprend désormais ses **branches GitHub** (pas les clones
+  locaux, inconnus de l’app) : « liste les branches du dépôt » reçoit la vraie liste.
+- Quand la demande nomme une rubrique, l’assistant consulte en plus **PR, tickets,
+  commits, Actions ou versions** du dépôt relié (huit éléments récents par rubrique,
+  deux rubriques au plus, en lecture seule, sans diff).
+- Un **chemin de dossier** nommé (`web/src/`) est listé (noms seuls) au lieu d’être
+  pris pour un fichier ; un fichier nommé reste lu en entier dans l’extrait serveur.
+- `./scripts/check.sh` vert avec **2 547 tests** dont un échec attendu (416 API ·
+  1 787 front · 52 desktop · 61 scripts · 45 Worker · 11 relais · 153 navigateur ·
+  22 Electron). Tests : `github-links` (branches, listing de dossier), `ai-chat`
+  (branches dans le prompt, rubriques nommées pour un seul projet, aucune lecture
+  sans mot de rubrique), `ai-context` (branches).
+
 ## Résumé du contexte sans limite de taille — 2026-12-18, v0.113.1
 
 - Le plafond de 12 000 caractères du résumé du contexte (§113) est supprimé partout :

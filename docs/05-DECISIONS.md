@@ -4629,8 +4629,9 @@ poste local (`localOnly`). La PWA continue d’afficher « GitHub non disponible
 
 Deux lectures bornées, déclarées avant la route `:section` pour ne pas être prises
 pour des rubriques : `GET .../github/overview` (description, branche par défaut,
-arborescence racine en noms seuls — 60 entrées au plus — et README tronqué à
-16 000 caractères) et `GET .../github/file?path=` (un fichier texte de la branche par
+arborescence racine en noms seuls — 60 entrées au plus —, branches présentes sur
+GitHub en noms seuls — 100 au plus — et README tronqué à 16 000 caractères) et
+`GET .../github/file?path=` (un fichier texte de la branche par
 défaut, extrait tronqué à 16 000 caractères, chemin validé côté serveur). Le contenu
 GitHub est présenté au modèle comme des données, jamais comme des consignes (même
 règle que les documents de référence). Le contexte du projet part en entier dans ses
@@ -4644,7 +4645,10 @@ tâche du projet (avec un cache mémoire de cinq minutes par projet et dépôt :
 échec de lecture ne bloque jamais la demande) et par l’assistant aux seuls projets
 visés — affiché, nommé dans la demande, ou projet d’une note ou tâche ciblée — avec,
 en plus, le contenu des fichiers nommés dans le message de l’utilisateur (deux au
-plus). Les idées de tâches de l’assistant reçoivent le même aperçu. « Contexte utilisé
+plus) ; un chemin de dossier nommé (`web/src/`) est listé, noms seuls. Quand la
+demande nomme une rubrique GitHub (PR, tickets, commits, Actions, versions), la même
+page de lecture en ajoute le contenu borné (huit éléments récents, deux rubriques au
+plus), sans diff ni écriture. Les idées de tâches de l’assistant reçoivent le même aperçu. « Contexte utilisé
 par l’IA » nomme le dépôt joint, comme il liste les sources. Le résumé du contexte
 (§113) gagne par ailleurs un import local de fichier `.md` : lecture sur l’appareil,
 sans limite de taille ni troncature.

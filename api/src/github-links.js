@@ -197,7 +197,8 @@ const invalidPath = () => error(400, 'GITHUB_INVALID_PATH', 'GitHub : saisis un 
 
 function repoFilePath(value) {
   if (typeof value !== 'string') throw invalidPath();
-  const path = value.trim().replace(/^\.\//, '');
+  // Un chemin finissant par / désigne un dossier : il est listé, pas lu comme un fichier.
+  const path = value.trim().replace(/^\.\//, '').replace(/\/+$/, '');
   if (!path || path.length > 512 || path.startsWith('/') || /[\u0000-\u001f\u007f?#\\]/.test(path)
     || path.split('/').some((segment) => !segment || segment === '.' || segment === '..')) throw invalidPath();
   return path;
@@ -230,6 +231,15 @@ export function createGithubOverviewReader({ execFile = execute, auth = async ()
       ? files.filter((item) => item && typeof item.name === 'string' && ['file', 'dir', 'symlink', 'submodule'].includes(item.type))
         .slice(0, MAX_TREE_LISTED).map(({ name: entryName, type }) => ({ name: clip(entryName, 120), type }))
       : [];
+    // Les branches telles que GitHub les voit (distantes) : l’app ne connaît pas
+    // les clones locaux, un échec ici ne doit pas priver l’aperçu du reste.
+    let branches = [];
+    try {
+      const rows = await get(`${base}/branches?per_page=100`);
+      branches = Array.isArray(rows)
+        ? rows.filter((row) => row && typeof row.name === 'string').slice(0, 100).map((row) => clip(row.name, 100))
+        : [];
+    } catch { branches = []; }
     return {
       repo: name,
       private: metadata.private === true,
@@ -237,6 +247,7 @@ export function createGithubOverviewReader({ execFile = execute, auth = async ()
       defaultBranch: ref,
       readme,
       tree,
+      branches,
     };
   };
 }
@@ -253,7 +264,9 @@ export function createGithubFileReader({ execFile = execute, auth = async () => 
     const metadata = await get(`/repos/${name}`);
     const ref = typeof metadata.default_branch === 'string' && metadata.default_branch ? metadata.default_branch : null;
     const content = await get(`/repos/${name}/contents/${encodePath(clean)}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`);
-    return { path: typeof content.path === 'string' && content.path ? content.path : clean, text: clip(fileText(content), MAX_EXCERPT) };
+    // Un dossier renvoie une liste : noms seuls, jamais le contenu des fichiers listés.
+    const text = Array.isArray(content) ? directoryText(content, clean) : fileText(content);
+    return { path: typeof content?.path === 'string' && content.path ? content.path : clean, text: clip(text, MAX_EXCERPT) };
   };
 }
 

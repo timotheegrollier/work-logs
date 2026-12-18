@@ -2601,10 +2601,10 @@ describe('résumés de projets dans l’assistant', () => {
     ], tasks: [task('acompte', { project_id: 'mm-id', title: 'Créer la facture d’acompte' })] });
     vi.spyOn(api, 'githubOverview').mockResolvedValue({
       repo: 'Murgat-Ingenierie/deployer', private: true, description: 'Déploiement des postes',
-      defaultBranch: 'main', readme: 'Déploiement Ansible des postes.', tree: [{ name: 'src', type: 'dir' }],
+      defaultBranch: 'main', readme: 'Déploiement Ansible des postes.', tree: [{ name: 'src', type: 'dir' }], branches: ['main', 'preprod'],
     });
     const file = vi.spyOn(api, 'githubFile').mockResolvedValue({ path: 'src/app.js', text: 'const reponse = 42;' });
-    const calls = stubAi(json({ reply: 'Vu.' }), json({ reply: 'Voici.', actions: [] }));
+    const calls = stubAi(json({ reply: 'Vu.' }), json({ reply: 'Voici.', actions: [] }), json({ reply: 'main et preprod.' }));
     await ask({ text: 'Regarde dans src/app.js pourquoi le déploiement casse, projet MM.', projectId: 'mm-id' });
     expect(user(calls[0])).toContain('Murgat-Ingenierie/deployer');
     expect(user(calls[0])).toContain('Déploiement Ansible des postes.');
@@ -2615,6 +2615,39 @@ describe('résumés de projets dans l’assistant', () => {
     await ask({ text: PROJECT_TASK_IDEAS_PROMPT, projectId: 'mm-id' });
     expect(user(calls[1])).toContain('Murgat-Ingenierie/deployer');
     expect(user(calls[1])).toContain('Déploiement Ansible des postes.');
+    await ask({ text: 'Liste les branches GitHub du projet MM.', projectId: 'mm-id' });
+    expect(user(calls[2])).toContain('branches_github');
+    expect(user(calls[2])).toContain('preprod');
+    expect(user(calls[2])).not.toContain('Autre/depot');
+  });
+
+  test('les rubriques GitHub nommées dans la demande (PR, issues) partent pour le seul projet visé', async () => {
+    mockState({ projects: [
+      { ...project('mm-id', 'MM'), github_repo: 'Murgat-Ingenierie/deployer' },
+      { ...project('other-id', 'Autre'), github_repo: 'Autre/depot' },
+    ] });
+    vi.spyOn(api, 'githubOverview').mockResolvedValue({
+      repo: 'Murgat-Ingenierie/deployer', private: true, description: null, defaultBranch: 'main',
+      readme: null, tree: [], branches: ['main', 'preprod'],
+    });
+    const list = vi.spyOn(api, 'githubList').mockImplementation(async (_id, section) => section === 'pulls'
+      ? { repo: 'Murgat-Ingenierie/deployer', section, items: [
+        { id: '1', number: 42, title: 'Corriger la facture d’acompte', url: null, state: 'ouverte', author: 'timo', date: '2026-12-18', ref: 'fix/acompte', status: 'open' },
+        { id: '2', number: 41, title: 'Ajouter le relevé de pression', url: null, state: 'fusionnée', author: 'timo', date: '2026-12-17', ref: 'feat/pression', status: 'merged' },
+      ] }
+      : { repo: 'Murgat-Ingenierie/deployer', section, items: [
+        { id: '3', number: 7, title: 'Acompte négatif sur la facture', url: null, state: 'ouverte', author: 'timo', date: '2026-12-15', ref: null, status: 'open' },
+      ] });
+    const calls = stubAi(json({ reply: 'Vu.' }), json({ reply: 'Vu.' }));
+    await ask({ text: 'Montre-moi les pull requests et les issues du projet MM.', projectId: 'mm-id' });
+    expect(list.mock.calls).toEqual([['mm-id', 'pulls'], ['mm-id', 'issues']]);
+    expect(user(calls[0])).toContain('Corriger la facture d’acompte');
+    expect(user(calls[0])).toContain('Acompte négatif sur la facture');
+    expect(user(calls[0])).toContain('preprod');
+    expect(user(calls[0])).not.toContain('Autre/depot');
+    // Sans mot de rubrique, aucune lecture supplémentaire n’est faite.
+    await ask({ text: 'Que reste-t-il à faire sur le projet MM ?', projectId: 'mm-id' });
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   test('les idées de tâches combinent texte manuel, repères locaux et décisions récentes du projet choisi', async () => {

@@ -132,6 +132,8 @@ export interface GithubOverview {
   defaultBranch: string | null;
   readme: string | null;
   tree: { name: string; type: string }[];
+  /** Branches présentes sur GitHub (pas les clones locaux, inconnus de l’app). */
+  branches: string[];
 }
 
 /** Un fichier texte du dépôt relié, lu à la demande pour l’assistant. */
