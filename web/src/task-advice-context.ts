@@ -1,9 +1,19 @@
 import { api, type Project, type Task } from './lib';
 import { AiCancelled, AiError, MAX_ADVICE_SOURCE_CHARS, MAX_ADVICE_SOURCES, MAX_ADVICE_TASKS, followUpExcerpt, type AdviceSource, type AdviceTask } from './ai-suggest';
 import { readProjectAiBrief } from './ai-context';
+import { projectSummary } from './project-context';
 import { richToMarkdown } from './rich-markdown';
 
 const MAX_SOURCES_PER_TASK = 3;
+
+/** Classement, conseils et planification utilisent les mêmes repères, sans lire le journal. */
+export function taskProjectContext(projectId: string | null, projects: Project[]) {
+  const project = projects.find((candidate) => candidate.id === projectId);
+  return {
+    project: project?.name, projectId: projectId ?? undefined,
+    projectBrief: readProjectAiBrief(projectId), projectSummary: projectSummary(project),
+  };
+}
 
 /** Prépare localement les extraits proposés ; aucun appel au fournisseur IA. */
 export async function prepareTaskAdvice(
@@ -53,8 +63,8 @@ export async function prepareTaskAdvice(
   return {
     tasks: open.map((task) => ({
       id: task.id, title: task.title, status: task.status, priority: task.priority, due_date: task.due_date,
-      pinned: task.pinned, created_at: task.created_at, project: projects.find((project) => project.id === task.project_id)?.name,
-      projectId: task.project_id ?? undefined, projectBrief: readProjectAiBrief(task.project_id), documents: task.documents?.length ?? 0,
+      pinned: task.pinned, created_at: task.created_at, ...taskProjectContext(task.project_id, projects),
+      documents: task.documents?.length ?? 0,
       follow_up: task.follow_up, follow_up_key: task.follow_up_key,
       sources: (taskSourceIds.get(task.id) ?? []).flatMap((id) => loaded.get(id) ? [loaded.get(id)!] : []),
     })),

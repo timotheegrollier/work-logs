@@ -1159,9 +1159,9 @@ export default function App() {
 
         <main id="workspace-editor" className="center">
           {mergingTasks ? (
-            <TaskMerge key={mergingTasks.map((task) => task.id).join()} tasks={mergingTasks} onCancel={() => setMergingTasks(null)} onMerged={entryMerged} />
+            <TaskMerge key={mergingTasks.map((task) => task.id).join()} tasks={mergingTasks} projects={state?.projects ?? []} onCancel={() => setMergingTasks(null)} onMerged={entryMerged} />
           ) : merging ? (
-            <EntryMerge key={merging.join()} ids={merging} onCancel={() => setMerging(null)} onMerged={entryMerged} />
+            <EntryMerge key={merging.join()} ids={merging} projects={state?.projects ?? []} onCancel={() => setMerging(null)} onMerged={entryMerged} />
           ) : overview && state && !query && !projectId && !categoryId && stateScope === JSON.stringify(['', '', '']) ? (
             <ProjectOverview
               projects={state.projects}

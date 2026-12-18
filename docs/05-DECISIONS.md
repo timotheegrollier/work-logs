@@ -4588,3 +4588,26 @@ ou compliqué.
   (couleur au panneau, branche depuis l’arrivée, jonction minuscule sélectionnable),
   `e2e/drawio.spec.ts` (branche enregistrée dans la copie, défaut neutre des nouvelles
   flèches).
+
+## 113. Résumé du contexte par projet
+
+Le texte fourni par l’utilisateur ou ses agents appartient au projet. La colonne
+`projects.context_summary` et la même propriété en PWA acceptent 12 000 caractères,
+avec effacement explicite par `null`. Un ancien client qui omet ce champ lors d’une
+fusion conserve la valeur connue. Les consignes IA enregistrées sur l’appareil restent
+locales. Aucune migration implicite de ces données privées vers Drive.
+
+L’activité est recalculée à la lecture à partir de l’état du projet, dans les limites
+du journal chargé. Elle retient cinq tâches ouvertes, deux terminées et cinq notes ou
+procédures au plus. Une note de tâche ne compte qu’une fois. Les extraits se limitent
+aux premières lignes disponibles dans le journal, hors documents Google et archives.
+Cette projection évite une nouvelle écriture à chaque modification, un conflit de
+synchronisation ou une génération IA payante. Les choix durables restent à consigner
+dans le texte manuel.
+
+Renseigner la fiche permet de joindre ses passages utiles et l’activité aux demandes
+de rédaction et de suggestion. Les identifiants de sources servent à filtrer les
+exclusions avant l’envoi. Une action limitée à des sources précises conserve ce périmètre
+et peut utiliser le texte manuel du projet pour interpréter les termes et contraintes.
+Le résumé ne constitue jamais une preuve d’exécution. Il ne fait pas partie de la clé
+de fraîcheur des suivis individuels, pour éviter de les relancer tous à chaque saisie.

@@ -330,3 +330,25 @@ describe('replanification des tâches selon leur importance', () => {
     }
   });
 });
+
+test('le bilan donne une fois les résumés des projets des suivis et tâches, sans envoyer leur identifiant', () => {
+  const p = { name: 'Atelier', color: '', entries: 1, open_tasks: 1, created_at: '' };
+  const prompt = buildDailyReviewPrompt([
+    { ...item, projectId: 'identifiant-A' },
+    { ...item, kind: 'task', projectId: 'identifiant-A', status: 'doing' },
+    { ...item, kind: 'task', projectId: 'identifiant-B', status: 'todo', follow_up: null },
+  ], { today, projects: [
+    { ...p, id: 'identifiant-A', context_summary: 'Matériel en location' },
+    { ...p, id: 'identifiant-B', context_summary: 'Priorité à la maintenance' },
+    { ...p, id: 'identifiant-C', context_summary: 'Hors du bilan' },
+    { ...p, id: 'identifiant-D', context_summary: 'Règle de la checklist' },
+  ], checklists: [{ projectId: 'identifiant-D', entryId: 'en_secret', title: 'Contrôle', evidence: [],
+    items: [{ index: 0, text: 'Contrôler le raccord', checked: false }] }] });
+  expect(prompt.user).toContain('Règle de la checklist');
+  expect(prompt.user).toContain('"project":"P3"');
+  expect(prompt.user.match(/Matériel en location/g)).toHaveLength(1);
+  expect(prompt.user).toContain('Priorité à la maintenance');
+  expect(prompt.user).toContain('"project":"P1"');
+  expect(prompt.user).toContain('"project":"P2"');
+  expect(prompt.user).not.toMatch(/identifiant|Hors du bilan/);
+});

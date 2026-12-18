@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AiCancelled, aiSettingsBudgetRefusal, MAX_DAILY_FOLLOW_UPS, MAX_REPLANNED_TASKS, generateDailyReview, localToday, readAiSettings, replanTasks, type AiSettings, type DailyChecklistChange, type DailyChecklistInput, type DailyFollowUpInput, type DailyReview, type TaskScheduleProposal } from '../ai-suggest';
 import { readProjectAiBrief } from '../ai-context';
+import { projectSummary } from '../project-context';
+import { taskProjectContext } from '../task-advice-context';
 import { flushPendingSaves } from '../autosave';
 import { applyChecklistChanges } from '../checklist-edits';
 import { getChecklistItems } from '../markdown';
@@ -17,23 +19,23 @@ const changedMessage = 'Les tâches ou les suivis ont changé. Relance la replan
 const dailyChangedMessage = 'La journée ou les tâches ont changé pendant la replanification. Relance le bilan du jour.';
 const openTasks = (tasks: Task[]) => tasks.filter((task) => task.status !== 'done');
 const hasMissingOpenTasks = ({ stats, tasks }: AppState) => stats.tasks.todo + stats.tasks.doing > openTasks(tasks).length;
-const projectKey = (projects: Project[]) => projects.map((project) => [project.id, project.name, readProjectAiBrief(project.id)]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+const projectKey = (projects: Project[]) => projects.map((project) => [project.id, project.name, readProjectAiBrief(project.id), projectSummary(project)]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
 const planningContext = (projects: Project[]) => [projectKey(projects), readProjectAiBrief(null), readAiSettings().profile, todayISO()];
 const planningKey = (tasks: Task[], projects: Project[], context = planningContext(projects)) => JSON.stringify([
   openTasks(tasks).map((task) => [task.id, task.title, task.status, task.priority, task.due_date, task.project_id, task.pinned, task.created_at, task.documents.length, task.follow_up_key, task.follow_up]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
   context,
 ]);
-const taskItem = (task: Task) => ({ id: task.id, kind: 'task' as const, title: task.title, follow_up: task.follow_up, follow_up_key: task.follow_up_key });
+const taskItem = (task: Task) => ({ id: task.id, projectId: task.project_id, kind: 'task' as const, title: task.title, follow_up: task.follow_up, follow_up_key: task.follow_up_key });
 const plannedTaskItem = (task: Task) => ({ ...taskItem(task), status: task.status, priority: task.priority, due_date: task.due_date });
-const followedEntries = (entries: EntrySummary[]) => entries.filter(isFollowed).map((entry) => ({ id: entry.id, kind: 'entry' as const, title: entry.title, date: entry.entry_date, follow_up: entry.follow_up, follow_up_key: entry.follow_up_key }));
+const followedEntries = (entries: EntrySummary[]) => entries.filter(isFollowed).map((entry) => ({ id: entry.id, projectId: entry.project_id, kind: 'entry' as const, title: entry.title, date: entry.entry_date, follow_up: entry.follow_up, follow_up_key: entry.follow_up_key }));
 const followedItems = (tasks: Task[], entries: EntrySummary[]): DailyFollowUpInput[] => [...tasks.filter(isFollowed).map(taskItem), ...followedEntries(entries)];
 const dailyItemsFor = (tasks: Task[], entries: EntrySummary[]): DailyFollowUpInput[] => [
   ...tasks.filter(isFollowed).map(plannedTaskItem), ...followedEntries(entries),
   ...openTasks(tasks).filter((task) => !isFollowed(task)).map(plannedTaskItem),
 ];
-const dailyKey = (items: DailyFollowUpInput[], missingEntries: number, missingTasks: number) => JSON.stringify([items, readAiSettings().profile, todayISO(), missingEntries, missingTasks]);
-const dailySnapshotKey = ({ tasks, entries, stats }: AppState) => dailyKey(followedItems(tasks, entries), Math.max(0, stats.entries - entries.length),
-  Math.max(0, stats.tasks.todo + stats.tasks.doing + stats.tasks.done - tasks.length));
+const dailyKey = (items: DailyFollowUpInput[], missingEntries: number, missingTasks: number, projects: Project[]) => JSON.stringify([items, planningContext(projects), missingEntries, missingTasks]);
+const dailySnapshotKey = ({ tasks, entries, stats, projects }: AppState) => dailyKey(followedItems(tasks, entries), Math.max(0, stats.entries - entries.length),
+  Math.max(0, stats.tasks.todo + stats.tasks.doing + stats.tasks.done - tasks.length), projects);
 const dailyChecklistEntries = (entries: EntrySummary[], day: string) => entries.filter((entry) =>
   entry.checklist_progress != null && !entry.archived && !entry.google_document_id && !entry.google_tab_id && entry.task?.status !== 'done'
   && (isFollowed(entry) || (entry.kind === 'note' && entry.entry_date === day)));
@@ -58,7 +60,7 @@ async function readDailyChecklists(snapshot: AppState, day: string): Promise<{ e
     // Le modèle reçoit les libellés séparément ; une ligne de checklist ne vaut pas constat.
     const prose = entry.content_md.split('\n').filter((line) => !/^\s*(?:>\s*)*(?:[-+*]|\d+[.)])\s+\[[ xX]\](?:\s|$)/.test(line)).join('\n');
     const evidence = [prose, ...freshReportEvidence(tasks.get(id), day), ...freshReportEvidence(entry, day)].filter((text) => text.trim());
-    return [{ entry, input: { entryId: id, title: entry.title, items, evidence } }];
+    return [{ entry, input: { entryId: id, projectId: entry.project_id, title: entry.title, items, evidence } }];
   }));
   return read.flat();
 }
@@ -66,8 +68,7 @@ async function readDailyChecklists(snapshot: AppState, day: string): Promise<{ e
 const validDate = (value: string, today: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value && value >= today;
 
 const proposeSchedule = (settings: AiSettings, tasks: Task[], projects: Project[], today: string) => replanTasks(settings, tasks.map((task) => ({
-  ...task, project: projects.find((project) => project.id === task.project_id)?.name,
-  projectId: task.project_id ?? undefined, projectBrief: readProjectAiBrief(task.project_id), documents: task.documents.length,
+  ...task, ...taskProjectContext(task.project_id, projects), documents: task.documents.length,
 })), { today });
 
 const scheduleChangesTask = (task: Task, choice: TaskScheduleProposal) => task.priority !== choice.priority || task.due_date !== choice.due_date;
@@ -113,7 +114,7 @@ export function OverviewAiActions({ tasks, entries, projects, missingOpen = 0, m
   const dailyItems = dailyItemsFor(tasks, entries);
   // La clé de détection de changement ne porte que sur les suivis : le statut d'une
   // tâche ouverte ne doit pas invalider un bilan déjà demandé.
-  const currentDaily = dailyKey(followed, missingEntries, missingTasks);
+  const currentDaily = dailyKey(followed, missingEntries, missingTasks, projects);
   const today = todayISO();
   const canReview = dailyItems.some((item) => item.follow_up?.report) || open.length > 0 || dailyChecklistEntries(entries, localToday()).length > 0;
   const selected = choices?.filter((choice) => choice.selected && !choice.applied) ?? [];
@@ -217,7 +218,7 @@ export function OverviewAiActions({ tasks, entries, projects, missingOpen = 0, m
         if (localToday() !== day) throw new Error(dailyChangedMessage);
         if (written) setFeedback(`${written} tâche${written > 1 ? 's' : ''} replanifiée${written > 1 ? 's' : ''}.`);
         setBusy('daily');
-        const result = await generateDailyReview(settings, dailyItemsFor(snapshot.tasks, snapshot.entries), { today: day, todayActivity: {
+        const result = await generateDailyReview(settings, dailyItemsFor(snapshot.tasks, snapshot.entries), { today: day, projects: snapshot.projects, todayActivity: {
           doneTasks: snapshot.tasks.filter((task) => task.status === 'done' && new Date(task.updated_at).toDateString() === new Date().toDateString()).map((task) => task.title),
           notes: snapshot.entries.filter((entry) => entry.kind === 'note' && entry.entry_date === day && !entry.google_document_id && !entry.google_tab_id).map((entry) => entry.title),
         }, ...(checklists.length > 0 && { checklists: checklists.map(({ input }) => input) }) });
@@ -335,7 +336,7 @@ export function OverviewAiActions({ tasks, entries, projects, missingOpen = 0, m
     {followUpsRunning && <p className="ai-hint overview-ai-note">Bilans de suivi en cours d’actualisation : le bilan du jour et la replanification attendent leur fin.</p>}
     <details className="overview-ai-scope">
       <summary>Données envoyées au service IA</summary>
-      <p>Pour le bilan du jour, le service IA reçoit ton profil, les bilans de suivi, le titre, le statut, la priorité et l’échéance des tâches ouvertes, les titres des tâches terminées et des notes du jour, ainsi que les cases et des extraits des notes locales qui les contiennent. Pour replanifier, il reçoit ton profil, les champs des tâches, leurs bilans et les repères des projets.</p>
+      <p>Pour le bilan du jour, le service IA reçoit ton profil, les bilans de suivi, le titre, le statut, la priorité et l’échéance des tâches ouvertes, les titres des tâches terminées et des notes du jour, ainsi que les cases et des extraits des notes locales qui les contiennent. Pour replanifier, il reçoit ton profil, les champs des tâches, leurs bilans, les repères et les résumés saisis pour leurs projets.</p>
     </details>
     {(missingEntries > 0 || missingTasks > 0) && <p className="notice">Le bilan couvre uniquement {dailyItems.length} source{dailyItems.length > 1 ? 's' : ''} chargée{dailyItems.length > 1 ? 's' : ''}. Éléments non chargés : {missingEntries > 0 ? `${missingEntries} entrée${missingEntries > 1 ? 's' : ''}` : ''}{missingEntries > 0 && missingTasks > 0 ? ' et ' : ''}{missingTasks > 0 ? `${missingTasks} tâche${missingTasks > 1 ? 's' : ''}` : ''}. D’autres sources peuvent manquer.</p>}
     {(dailyItems.length > MAX_DAILY_FOLLOW_UPS || open.length > MAX_REPLANNED_TASKS) && <p className="notice">{dailyItems.length > MAX_DAILY_FOLLOW_UPS ? `Le bilan accepte ${MAX_DAILY_FOLLOW_UPS} sources au maximum. ` : ''}{open.length > MAX_REPLANNED_TASKS ? `La replanification accepte ${MAX_REPLANNED_TASKS} tâches ouvertes au maximum ; termine les tâches devenues inutiles.` : ''}</p>}

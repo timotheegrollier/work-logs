@@ -1,6 +1,7 @@
 import { uid, nowISO, today, tombstone } from './db.js';
 import { decodeProject, mergeProjectFolders } from './project-folders.js';
 import { normalizeGithubRepo } from './github-repo.js';
+import { normalizeProjectContext } from './project-context.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { decodeEntry, documentText } from './rich-document.js';
@@ -204,15 +205,16 @@ export async function importOutbox(db, { google, uploadDir }, data) {
     for (const project of data.projects) {
       const current = decodeProject(db.prepare('SELECT * FROM projects WHERE id=?').get(project.id));
       const folders = mergeProjectFolders(project, current);
-      // Un export sans le champ (ancienne version) ne défait pas le dépôt déjà relié.
+      // Un ancien export conserve les champs qu’il ignore.
       const githubRepo = project.github_repo === undefined ? current?.github_repo ?? null : normalizeGithubRepo(project.github_repo);
+      const contextSummary = project.context_summary === undefined ? current?.context_summary ?? null : normalizeProjectContext(project.context_summary);
       if (!current) {
-        db.prepare('INSERT INTO projects (id,name,color,created_at,updated_at,shared_dir,shared_dirs,github_repo) VALUES (?,?,?,?,?,?,?,?)')
-          .run(project.id, project.name, project.color, project.created_at, project.updated_at, folders.shared_dir, JSON.stringify(folders.shared_dirs), githubRepo);
+        db.prepare('INSERT INTO projects (id,name,color,created_at,updated_at,shared_dir,shared_dirs,github_repo,context_summary) VALUES (?,?,?,?,?,?,?,?,?)')
+          .run(project.id, project.name, project.color, project.created_at, project.updated_at, folders.shared_dir, JSON.stringify(folders.shared_dirs), githubRepo, contextSummary);
         counts.projects++;
       } else if (project.updated_at > (current.updated_at || current.created_at)) {
-        db.prepare('UPDATE projects SET name=?,color=?,updated_at=?,shared_dir=?,shared_dirs=?,github_repo=? WHERE id=?')
-          .run(project.name, project.color, project.updated_at, folders.shared_dir, JSON.stringify(folders.shared_dirs), githubRepo, project.id);
+        db.prepare('UPDATE projects SET name=?,color=?,updated_at=?,shared_dir=?,shared_dirs=?,github_repo=?,context_summary=? WHERE id=?')
+          .run(project.name, project.color, project.updated_at, folders.shared_dir, JSON.stringify(folders.shared_dirs), githubRepo, contextSummary, project.id);
         counts.updated++;
       }
     }

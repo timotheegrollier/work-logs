@@ -2,6 +2,8 @@ import { memo, useEffect, useRef, useState, type CSSProperties, type Dispatch, t
 import { COLUMNS, PRIORITIES, TASK_VIEWS, api, dayLabel, isOverdue, overviewOrder, priorityLabel, subtasksMd, todayISO, type Category, type Entry, type EntrySummary, type Priority, type Project, type Status, type Task, type TaskMetadata, type TaskView } from '../lib';
 import { AiCancelled, aiUnavailableMessage, canUseAi, draftProcedure, MAX_SOURCE_DOCUMENTS, prioritizeTasks, readAiSettings, suggestSearchTerms, suggestSubtasks, taskSuggestContext, type AiWorkContext, type DraftedProcedure, type TaskPriorityProposal } from '../ai-suggest';
 import { loadAiContext, readProjectAiBrief, selectedAiContext } from '../ai-context';
+import { projectSummary } from '../project-context';
+import { taskProjectContext } from '../task-advice-context';
 import { findDocuments, type FoundDocument } from '../doc-finder';
 import { richToMarkdown } from '../rich-markdown';
 import { ProcedureDraft } from './ProcedureDraft';
@@ -123,7 +125,10 @@ export const TaskBoard = memo(function TaskBoard({
   const open = tasks.filter((task) => task.status !== 'done' && (!active || active.match(task, today)));
   // Les champs transmis sont la base de la proposition : une modification reçue depuis
   // l'interface ou un autre appareil la rend périmée, même si le filtre n'a pas changé.
-  const taskSnapshot = JSON.stringify(open.map((task) => [task.id, task.title, task.status, task.priority, task.due_date, task.pinned, task.created_at, task.project_id, projects.find((project) => project.id === task.project_id)?.name, task.documents?.length ?? 0]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+  const taskSnapshot = JSON.stringify([
+    open.map((task) => [task.id, task.title, task.status, task.priority, task.due_date, task.pinned, task.created_at, task.project_id, task.documents?.length ?? 0]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    [...new Set(open.map((task) => task.project_id))].sort().map((id) => taskProjectContext(id, projects)),
+  ]);
   useEffect(() => () => aiRequest.current?.abort(), []);
   // Un autre filtre ou des tâches modifiées : la proposition ne les concerne plus.
   useEffect(() => {
@@ -144,9 +149,7 @@ export const TaskBoard = memo(function TaskBoard({
       aiRequest.current = request;
       const proposed = await prioritizeTasks({ ...readAiSettings(), signal: request.signal }, overviewOrder(open).map((task) => ({
         id: task.id, title: task.title, status: task.status, priority: task.priority, due_date: task.due_date, pinned: task.pinned, created_at: task.created_at,
-        project: projects.find((project) => project.id === task.project_id)?.name,
-        projectId: task.project_id ?? undefined,
-        projectBrief: readProjectAiBrief(task.project_id),
+        ...taskProjectContext(task.project_id, projects),
         documents: task.documents?.length ?? 0,
       })));
       if (!request.signal.aborted) setProposal(new Map(proposed.map((item, rank) => [item.id, { ...item, rank }])));
@@ -244,7 +247,7 @@ export const TaskBoard = memo(function TaskBoard({
               role="menuitem"
               type="button"
               disabled={prioritizing || open.length === 0}
-              title="Envoie au service IA configuré en Paramètres les titres, projets, statuts, priorités, échéances, épingles, dates de création et nombres de documents des tâches ouvertes, ainsi que le profil et les repères IA des projets ; jamais le contenu des documents. Propose une priorité et sa raison par tâche, à relire avant d’appliquer."
+              title="Envoie au service IA configuré en Paramètres les titres, projets, statuts, priorités, échéances, épingles, dates de création et nombres de documents des tâches ouvertes, ainsi que le profil, les repères et les résumés saisis pour leurs projets. Le contenu des documents reste local. Propose une priorité et sa raison par tâche, à relire avant d’appliquer."
               onClick={() => void prioritize()}
             >
               Prioriser les tâches
@@ -727,6 +730,7 @@ function TaskCard({
         status: COLUMNS.find((column) => column.id === task.status)?.label,
         project: suggestContext.project,
         projectBrief: readProjectAiBrief(task.project_id),
+        projectSummary: projectSummary(project),
         vocabulary: suggestContext.vocabulary,
         linkedDocuments: linkedDocuments.map((document) => document.title),
       });
@@ -833,7 +837,7 @@ function TaskCard({
         role="menuitem"
         type="button"
         disabled={finding}
-        title="Envoie au service IA configuré en Paramètres le titre de la tâche, son projet et les titres de ses documents liés (jamais leur contenu), puis cherche dans les notes et procédures de WorkLogs et dans les noms de fichiers du dossier partagé"
+        title="Envoie au service IA configuré en Paramètres le titre de la tâche, son projet avec ses repères et son résumé saisi, et les titres de ses documents liés (jamais leur contenu), puis cherche dans les notes et procédures de WorkLogs et dans les noms de fichiers du dossier partagé"
         onClick={() => void findDocs()}
       >
         Trouver la doc

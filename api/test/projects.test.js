@@ -28,6 +28,35 @@ describe('projets', () => {
     assert.equal(res.body.color, '#123456');
   });
 
+  test('le résumé du contexte conserve le Markdown du projet et se vide explicitement', async () => {
+    const text = '# MM\n\n- Acompte de 30 %\n- Facturation via Odoo';
+    const created = await api.post('/api/projects', { name: 'MM', context_summary: `  ${text}\n` });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.context_summary, text);
+    const path = `/api/projects/${created.body.id}`;
+    assert.equal((await api.put(path, { name: 'MM v2' })).body.context_summary, text);
+    const limit = 'é'.repeat(12_000);
+    assert.equal((await api.put(path, { context_summary: ` ${limit} ` })).body.context_summary, limit);
+    await make.project(api, 'Autre');
+    await make.task(api, { title: 'Relire le devis', project_id: created.body.id });
+    const { projects } = (await api.get('/api/state')).body;
+    assert.deepEqual(projects.map((row) => row.context_summary), [null, limit]);
+    assert.equal((await api.put(path, { context_summary: ' \n ' })).body.context_summary, null);
+  });
+
+  test('refuse un résumé invalide sans écraser les champs existants', async () => {
+    const { body } = await api.post('/api/projects', { name: 'MM', context_summary: 'Expéditions' });
+    for (const context_summary of [42, {}, 'partie\0cachée', 'x'.repeat(12_001)]) {
+      const patch = { name: 'Autre', context_summary };
+      for (const result of [await api.post('/api/projects', patch), await api.put(`/api/projects/${body.id}`, patch)]) {
+        assert.equal(result.status, 400);
+        assert.match(result.body.error, /résumé du contexte/);
+      }
+    }
+    const { projects } = (await api.get('/api/state')).body;
+    assert.deepEqual(projects.map(({ name, context_summary }) => [name, context_summary]), [['MM', 'Expéditions']]);
+  });
+
   test('liste les projets triés avec leurs compteurs', async () => {
     const zebre = await make.project(api, 'Zèbre');
     const alpha = await make.project(api, 'Alpha');

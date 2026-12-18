@@ -23,6 +23,7 @@ import { decodeEntry, documentText, validateDocument } from '../../../api/src/ri
 // @ts-expect-error — idem : validation 100 % pure, sans `node:sqlite`.
 import { OUTBOX_VERSION, validateBackup } from '../../../api/src/backup-format.js';
 import { decodeProject, nextProjectFolders } from '../../../api/src/project-folders.js';
+import { normalizeProjectContext } from '../../../api/src/project-context.js';
 import { normalizeGithubRepo } from '../../../api/src/github-repo.js';
 // @ts-expect-error — idem : conversion et patches ciblés, sans `node:sqlite`.
 import { googlePreservedCount } from '../../../api/src/google-preserve.js';
@@ -152,7 +153,7 @@ interface TaskRow {
   follow_up?: FollowUp | null;
 }
 interface CategoryRow { id: string; name: string; color: string; project_id: string; parent_id: string | null; created_at: string; updated_at: string }
-interface ProjectRow { id: string; name: string; color: string; created_at: string; updated_at?: string; shared_dir?: string | null; shared_dirs?: string[]; github_repo?: string | null }
+type ProjectRow = Omit<Project, 'entries' | 'open_tasks'> & { updated_at?: string };
 interface LinkRow { id: string; task_id: string; entry_id: string; created_at: string }
 interface AttachmentRow {
   id: string; filename: string; stored: string; mime: string; size: number;
@@ -1573,7 +1574,11 @@ export const localApi: Api = {
     const name = str(body.name);
     if (!name) fail('nom requis');
     const time = nowISO();
-    const row: ProjectRow = { id: uid('pr_'), name, color: str(body.color) || '#4f7cff', created_at: time, updated_at: time, ...nextProjectFolders(body), github_repo: normalizeGithubRepo(body.github_repo) };
+    const row: ProjectRow = {
+      id: uid('pr_'), name, color: str(body.color) || '#4f7cff', created_at: time, updated_at: time,
+      ...nextProjectFolders(body), github_repo: normalizeGithubRepo(body.github_repo),
+      context_summary: normalizeProjectContext(body.context_summary),
+    };
     await projects.put(row);
     track('projects', row.id);
     // Comme le serveur (`SELECT *`), sans les compteurs de `/api/state`.
@@ -1594,6 +1599,7 @@ export const localApi: Api = {
       ...nextProjectFolders(patch, current),
       // Dépôt GitHub relié : sans le champ, le lien existant est conservé.
       github_repo: pick(patch as Record<string, unknown>, 'github_repo', current.github_repo ?? null, normalizeGithubRepo),
+      ...(patch.context_summary !== undefined && { context_summary: normalizeProjectContext(patch.context_summary) }),
       updated_at: nowISO(),
     };
     await projects.put(next);
@@ -1885,7 +1891,7 @@ async function applySyncSnapshotUnlocked(merged: SyncSnapshot, base: SyncSnapsho
   await sync({
     all: async () => (await t.projects.all()).map(decodeProject),
     put: (row: ProjectRow) => t.projects.put(row), remove: (id: string) => t.projects.remove(id),
-  }, merged.projects, base.projects, (row) => row.id, (row) => decodeProject(row), ['name', 'color', 'shared_dir', 'shared_dirs', 'github_repo']);
+  }, merged.projects, base.projects, (row) => row.id, (row) => decodeProject(row), ['name', 'color', 'shared_dir', 'shared_dirs', 'github_repo', 'context_summary']);
   await sync(t.categories, merged.categories || [], base.categories || [], (row) => (row as CategoryRow).id, (row) => ({ ...row }), ['name', 'color', 'project_id', 'parent_id']);
   const noteWrites: StoreWrite[] = [];
   await sync(t.entries, merged.entries, base.entries, (row) => (row as EntryRow).id,

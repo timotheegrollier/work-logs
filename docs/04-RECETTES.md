@@ -272,6 +272,8 @@ répondent au besoin exposé dans chaque exemple.
 | Information utile en fin d'un document retenu | L'extrait ne se limite pas au début. |
 | Titre générique, texte précis en cours | Les documents du même projet correspondant au texte sont retenus ; celui d'un autre projet ne part pas. |
 | Tâches voisines pertinentes | Les tâches du projet liées au sujet sont présentées avant les tâches sans rapport. Pour suggérer des tâches, cinq au plus partent avec priorité et échéance enregistrées, visibles dans le contexte ; aucune disponibilité n'est déduite. |
+| **Gérer les projets → Contexte** | Enregistrer des consignes Markdown, ajouter une note et une tâche. Rouvrir, vérifier le texte intact et l’activité du projet, puis **Copier le tout**. |
+| Résumé renseigné et **Compléter** | Dans **Contexte utilisé par l’IA**, décocher une ligne d’activité puis relancer. Vérifier son absence de la demande et la présence du résumé. |
 | Fiche projet avec une contrainte métier | La proposition respecte cette contrainte. |
 | Source décochée puis nouvelle demande | Ni extrait, titre spécifique ni ancienne proposition dérivée n'est réenvoyé par les sources ou leur vocabulaire. |
 | « Plus court » sur une correction | Réduit la longueur sans changer commandes, valeurs ou sens. |

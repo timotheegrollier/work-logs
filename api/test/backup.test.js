@@ -161,6 +161,27 @@ describe('sauvegardes Google Drive', () => {
     }
   });
 
+  test('la restauration valide et conserve le résumé du projet et accepte les anciens exports', async () => {
+    const { restoreBackup } = await import('../src/backup.js');
+    const api = await startApi();
+    try {
+      const context_summary = '# MM\nDevis et facturation';
+      const { body: project } = await api.post('/api/projects', { name: 'MM', context_summary });
+      const exported = (await api.get('/api/export')).body;
+      const read = () => api.db.prepare('SELECT context_summary FROM projects WHERE id=?').get(project.id).context_summary;
+      assert.equal(exported.projects[0].context_summary, context_summary);
+      await api.del(`/api/projects/${project.id}`);
+      restoreBackup(api.db, exported);
+      assert.equal(read(), context_summary);
+      exported.projects[0].context_summary = true;
+      assert.throws(() => restoreBackup(api.db, exported), /résumé du contexte/);
+      assert.equal(read(), context_summary);
+      delete exported.projects[0].context_summary;
+      restoreBackup(api.db, exported);
+      assert.equal(read(), null);
+    } finally { await api.close(); }
+  });
+
   test('les priorités survivent à l’export et les anciens exports reviennent en « normale »', async () => {
     const { restoreBackup } = await import('../src/backup.js');
     const api = await startApi();

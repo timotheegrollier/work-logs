@@ -1328,6 +1328,8 @@ describe('dossier partagé', { timeout: 30_000 }, () => {
     test('Trouver la doc : WorkLogs et le partage répondent aux mots de l’IA ; lier une procédure, ouvrir un fichier', async () => {
       mockAiSuggest(JSON.stringify(['imprimante', 'pilote']));
       seedTask();
+      await clientApi.updateProject('pr_bureau', { context_summary: 'Parc LaserJet' });
+      await clientApi.updateProject('pr_info', { context_summary: 'Serveurs de stockage' });
       const [fs, path] = await Promise.all([nodeFs(), nodePath()]);
       fs.mkdirSync(path.join(share, 'Imprimantes'));
       await write('Imprimantes/Pilote HP.md', '# Pilote HP\n');
@@ -1346,6 +1348,8 @@ describe('dossier partagé', { timeout: 30_000 }, () => {
       // Des titres partent, jamais le texte d'un document.
       const sent = (aiBodies.at(-1) as { messages: { content: string }[] }).messages[1].content;
       expect(sent).toContain('Tâche : Brancher la nouvelle imprimante\nStatut : À faire\nProjet : Bureau');
+      expect(sent).toContain('Parc LaserJet');
+      expect(sent).not.toContain('Serveurs de stockage');
       expect(sent).toContain('Documents déjà liés à la tâche : Imprimante du bureau 2');
       expect(sent).not.toContain('Contenu de la note liée');
       expect(sent).not.toContain('Le pilote fourni');

@@ -135,7 +135,11 @@ export function mergeSnapshots(local, remote, now = Date.now()) {
   const remoteProjects = new Map(other.projects.map((row) => [row.id, row]));
   const projects = mergeRows('project', local.projects, other.projects, tombs).map((row) => {
     const previous = row === localProjects.get(row.id) ? remoteProjects.get(row.id) : localProjects.get(row.id);
-    return { ...row, ...mergeProjectFolders(row, previous ? decodeProject(previous) : undefined) };
+    return {
+      ...row, ...mergeProjectFolders(row, previous ? decodeProject(previous) : undefined),
+      // Un ancien client peut renommer le projet sans connaître le résumé.
+      ...(row.context_summary === undefined && previous?.context_summary !== undefined && { context_summary: previous.context_summary }),
+    };
   });
   const projectIds = new Set(projects.map((row) => row.id));
   const categories = mergeRows('category', local.categories || [], other.categories || [], tombs)

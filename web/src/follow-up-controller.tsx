@@ -1,12 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type AppState, type FollowUp, type FollowUpKind, type FollowUpReport, type FollowUpChecklistChange, type FollowUpReportDraft } from './lib';
 import { AiBudgetError, AiCancelled, aiSettingsBudgetRefusal, generateFollowUp, readAiSettings } from './ai-suggest';
+import { readProjectAiBrief } from './ai-context';
+import { projectSummary } from './project-context';
 import { flushPendingSaves, hasPendingSaves } from './autosave';
 import { applyChecklistChanges } from './checklist-edits';
 
 export interface FollowUpItem {
   id: string;
   title: string;
+  project_id?: string | null;
   follow_up?: FollowUp | null;
   follow_up_key?: string;
 }
@@ -51,6 +54,8 @@ export function FollowUpProvider({ state, onChanged, onEntriesChanged, children 
     ...(state?.entries ?? []).map((item) => [keyOf('entry', item.id), { ...item, kind: 'entry' as const }] as const),
     ...(state?.tasks ?? []).map((item) => [keyOf('task', item.id), { ...item, kind: 'task' as const }] as const),
   ]), [state]);
+  const projects = useRef(state?.projects);
+  projects.current = state?.projects;
   const latest = useRef(items);
   latest.current = items;
   // Une erreur ou « Arrêter » ne provoque pas une boucle sur la même version.
@@ -98,7 +103,13 @@ export function FollowUpProvider({ state, onChanged, onEntriesChanged, children 
         attempted.current.set(key, snapshot.source_key);
         // Seule une actualisation de fond qui appelle vraiment l'IA ouvre la période de calme.
         if (!job.manual) lastAutoAt.current.set(key, Date.now());
-        const report = await generateFollowUp({ ...readAiSettings(), signal: controller.signal, background: !job.manual }, snapshot.source);
+        // Une autre note ou un changement du résumé ne relance pas les suivis.
+        // Leur lecture automatique reste limitée aux documents suivis et au texte manuel.
+        const projectId = (latest.current.get(key) ?? job.item).project_id;
+        const project = projects.current?.find(({ id }) => id === projectId);
+        const context = project && project.name === snapshot.source.project
+          ? { projectSummary: projectSummary(project), projectBrief: readProjectAiBrief(project.id) } : undefined;
+        const report = await generateFollowUp({ ...readAiSettings(), signal: controller.signal, background: !job.manual }, snapshot.source, context);
         if (controller.signal.aborted) return;
         // Les frappes arrivées pendant l'analyse doivent aussi participer au CAS
         // serveur ; aucune ancienne analyse ne devient le bilan d'un nouveau texte.

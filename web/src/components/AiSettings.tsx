@@ -304,12 +304,12 @@ export function AiSettings({ projects = [], projectId = null }: { projects?: Pic
           }}
         />
       </label>
-      <p className="ai-hint">Facultatif, enregistré sur cet appareil uniquement. Ces consignes accompagnent les actions IA de ce projet.</p>
+      <p className="ai-hint">Facultatif, enregistré sur cet appareil uniquement. Pour partager un résumé avec tes autres appareils, ouvre Gérer les projets puis Contexte.</p>
       {!local && <p className="ai-hint">
-        Chaque clic d’assistance envoie le titre, ton profil et le contexte (projet, consignes,
+        Chaque clic d’assistance envoie le titre, ton profil et le contexte (projet, consignes, résumé et extraits d’activité,
         documents locaux sélectionnés, tâches voisines, contenu de l’entrée,
         noms des pièces jointes, vocabulaire) au service configuré. Sans clic, seuls les
-        éléments ajoutés au suivi IA envoient leur texte enregistré, après une pause.
+        éléments ajoutés au suivi IA envoient leur texte enregistré et les repères saisis pour le projet, après une pause.
         Dans le dossier partagé, « ✨ IA › Compléter » et « Mettre en page » envoient le nom,
         le dossier et le contenu du fichier ouvert.
       </p>}

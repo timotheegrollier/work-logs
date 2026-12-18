@@ -832,6 +832,40 @@ describe('écrire une entrée', () => {
     expect(row(api.db, "SELECT content_md FROM entries WHERE id='en_vanne'").content_md).toBe('La vanne fuit au raccord.');
   });
 
+  test('le résumé et l’activité éclairent la rédaction et une ligne décochée disparaît de la prochaine demande', async () => {
+    localStorage.setItem('worklogs-ai-key', 'cle-test');
+    mockAiSuggest('Conserver la saisie existante.');
+    seedData(api.db, {
+      projects: [{ id: 'mm', name: 'MM' }],
+      entries: [
+        { id: 'choix', title: 'Arbitrage', date: '2025-01-01', project_id: 'mm', content_md: 'Décision de séparer les devis.' },
+        { id: 'interface', title: 'Interface', date: '2026-01-01', project_id: 'mm', content_md: 'Revoir le volet.' },
+      ],
+    });
+    await clientApi.updateProject('mm', { context_summary: 'Garder l’intégration Odoo.' });
+    render(<App />);
+    expect(await screen.findByLabelText('Titre de l’entrée')).toHaveValue('Interface');
+    fireEvent.click(await aiAction('Compléter'));
+    await screen.findByRole('region', { name: 'Note proposée' });
+    const lastPrompt = () => (aiBodies.at(-1) as { messages: { content: string }[] }).messages[1].content;
+    expect(lastPrompt()).toContain('Garder l’intégration Odoo.');
+    expect(lastPrompt()).toContain('Décision de séparer les devis.');
+    fireEvent.click(screen.getByText('Contexte utilisé par l’IA'));
+    fireEvent.click(screen.getByText('Résumé du contexte'));
+    expect(screen.getByText('Garder l’intégration Odoo.')).toBeVisible();
+    const activity = within(screen.getByRole('group', { name: 'Activité récente pour les prochaines demandes' }));
+    const checkbox = activity.getByRole('checkbox', { name: /Arbitrage/ });
+    expect(checkbox).toBeChecked();
+    await userEvent.setup().click(checkbox);
+    expect(checkbox).not.toBeChecked();
+    expect(screen.queryByRole('region', { name: 'Note proposée' })).not.toBeInTheDocument();
+    fireEvent.click(await aiAction('Compléter'));
+    await screen.findByRole('region', { name: 'Note proposée' });
+    expect(aiBodies).toHaveLength(2);
+    expect(lastPrompt()).toContain('Garder l’intégration Odoo.');
+    expect(lastPrompt()).not.toMatch(/Arbitrage|séparer les devis/);
+  });
+
   test('note de tâche : « Compléter » transmet la capture jointe et le document lié, puis applique étapes et prompt', async () => {
     const user = userEvent.setup();
     localStorage.setItem('worklogs-ai-key', 'cle-test');
@@ -851,6 +885,7 @@ describe('écrire une entrée', () => {
     api.db.prepare("UPDATE entries SET updated_at='2026-12-10T16:00:00.000Z' WHERE id='en_devis'");
     // PNG minimal valide (signature + IHDR 1×1) : assez pour être reconnu comme image.
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1]);
+    await clientApi.updateProject('p_devis', { context_summary: 'Interface React et accès clavier à conserver.' });
     const upload = await api.upload('devis.png', png, { entry_id: 'en_devis' });
     api.db.prepare('UPDATE attachments SET mime=? WHERE id=?').run('image/png', upload.body.id);
     render(<App />);
@@ -864,6 +899,7 @@ describe('écrire une entrée', () => {
     const content = messages[1].content as [{ type: string; text: string }, { type: string; image_url: { url: string } }];
     expect(content[0].text).toContain('Tâche : « Modifier la page devis : séparer les devis et alléger le collapse » (À faire)');
     expect(content[0].text).toContain('Images jointes transmises à lire : devis.png');
+    expect(content[0].text).toContain('Interface React et accès clavier à conserver.');
     expect(content[0].text).toContain('Le volet repliable regroupe les actions principales.');
     expect(content[1]).toEqual({ type: 'image_url', image_url: { url: expect.stringContaining('data:image/png;base64,') } });
     await user.click(within(proposal).getByRole('button', { name: 'Appliquer la note' }));

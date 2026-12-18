@@ -10,6 +10,34 @@ import { useAppHarness, api, journal, board, editor, aiAction, row, aiBodies, mo
 useAppHarness();
 
 describe('IA dans les notes : contexte, affinement et actions', () => {
+  test.each([
+    { type: 'entrées', common: true }, { type: 'entrées', common: false },
+    { type: 'tâches', common: true }, { type: 'tâches', common: false },
+  ])('fusion de $type avec un projet commun = $common, seuls les repères communs accompagnent les sources', async ({ type, common }) => {
+    localStorage.setItem('worklogs-ai-key', 'cle-test');
+    mockAiSuggest('# Circuit\n\nLa vanne fuit. Le joint est à changer.');
+    const first = await clientApi.createProject({ name: 'Bassin sud', context_summary: 'Circuit hydraulique fermé.' });
+    const second = await clientApi.createProject({ name: 'Bassin nord', context_summary: 'Réseau isolé.' });
+    localStorage.setItem('worklogs-ai-project-contexts', JSON.stringify({ [first.id]: 'Repère local A', [second.id]: 'Repère local B' }));
+    const tasks = type === 'tâches';
+    const create = tasks ? clientApi.createTask : clientApi.createEntry;
+    await create({ title: 'Vanne', content_md: 'La vanne fuit.', project_id: first.id });
+    await create({ title: 'Joint', content_md: 'Le joint est à changer.', project_id: common ? first.id : second.id });
+    await clientApi.createEntry({ title: 'Hors sélection', content_md: 'Brouillon privé.', project_id: first.id });
+    render(<App />);
+    for (const title of ['Vanne', 'Joint']) {
+      fireEvent.click(await screen.findByRole('checkbox', { name: `Choisir ${tasks ? 'la tâche ' : ''}${title} pour une fusion` }));
+    }
+    fireEvent.click(screen.getByRole('button', { name: '✨ Fusionner' }));
+    await screen.findByLabelText(tasks ? 'Titre de la tâche fusionnée' : 'Titre de l’entrée fusionnée');
+    expect(aiBodies).toHaveLength(1);
+    const sent = (aiBodies[0] as { messages: { content: string }[] }).messages[1].content;
+    expect(sent).toContain('La vanne fuit.');
+    expect(sent.includes('Circuit hydraulique fermé.')).toBe(common);
+    expect(sent.includes('Repère local A')).toBe(common);
+    expect(sent).not.toMatch(/Réseau isolé|Repère local B|Hors sélection|Brouillon privé/);
+  });
+
   test('fusionner deux entrées cochées : l’IA propose une note relue, Valider la garde seule', async () => {
     localStorage.setItem('worklogs-ai-key', 'cle-test');
     mockAiSuggest('# Vanne et joint\n\nLa vanne fuit.\n\nLe joint est remplacé.');

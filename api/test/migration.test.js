@@ -111,6 +111,7 @@ describe('migration V1 → V2', () => {
     assert.equal(projects[0].color, '#8b5cf6');
     assert.equal(projects[1].color, '#4f7cff', 'une couleur vide reprend la valeur par défaut');
     assert.equal('pkey' in projects[0], false);
+    assert.equal(projects[0].context_summary, null);
   });
 
   test('les statuts Jira se replient sur trois colonnes', () => {

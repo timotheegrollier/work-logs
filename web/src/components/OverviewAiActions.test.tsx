@@ -141,7 +141,7 @@ test.each([false, true])('le bilan affiche puis applique les cases d’une note 
   expect(screen.getByText('Décocher « Vérifier le premier joint »')).toBeVisible();
   expect(replanTasks).not.toHaveBeenCalled();
   expect(vi.mocked(generateDailyReview).mock.calls[0][2]?.checklists).toEqual([{
-    entryId: entry.id, title: entry.title, items: [
+    entryId: entry.id, projectId: entry.project_id, title: entry.title, items: [
       { index: 0, text: 'Poser le premier joint', checked: false }, { index: 1, text: 'Vérifier le premier joint', checked: true },
     ], evidence: [expect.stringContaining(quote)],
   }]);
@@ -233,6 +233,18 @@ test('la replanification exclut les terminées, laisse corriger et décocher ava
   await waitFor(() => expect(inputs.onChanged).toHaveBeenCalledOnce());
   expect(write).toHaveBeenCalledExactlyOnceWith('a', { priority: 'low', due_date: '2099-11-09', expected_planning: { title: 'Tâche a', status: 'todo', priority: 'normal', due_date: null, project_id: null, pinned: 0, follow_up_key: null } });
   expect(screen.getByText('1 tâche replanifiée.')).toBeVisible();
+});
+
+test('la replanification tient compte du résumé du bon projet et expire dès qu’il change', async () => {
+  const inputs = props([task('a', { project_id: 'p' }), task('b')]);
+  const project = { id: 'p', name: 'MM', context_summary: 'Acompte obligatoire', color: '#000000', created_at: today, entries: 0, open_tasks: 1 };
+  const view = render(<OverviewAiActions {...inputs} projects={[project]} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Replanifier avec l’IA' }));
+  await screen.findByRole('region', { name: 'Dates et priorités proposées par l’IA' });
+  expect(vi.mocked(replanTasks).mock.calls[0][1].map((item) => item.projectSummary)).toEqual(['Acompte obligatoire', '']);
+  view.rerender(<OverviewAiActions {...inputs} projects={[{ ...project, context_summary: 'Acompte facultatif' }]} />);
+  expect(screen.queryByRole('region', { name: 'Dates et priorités proposées par l’IA' })).not.toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('Relance la replanification');
 });
 
 test('une tâche changée à distance bloque toutes les écritures à l’application', async () => {

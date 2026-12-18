@@ -1,5 +1,30 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Résumé du contexte des projets — 2026-12-18, v0.112.0
+
+- **Gérer les projets → Contexte** (bouton « Contexte » par projet) : un texte Markdown
+  de 12 000 caractères maximum, type `AGENTS.md`/`CLAUDE.md` à coller ou à écrire, chiffre
+  avec le projet dans la sauvegarde, la synchro Drive et la PWA (IndexedDB) ; vide → NULL,
+  et un ancien client qui ignore le champ ne l’efface pas lors d’une fusion. Les
+  consignes locales de Paramètres restent sur l’appareil et complètent ce résumé.
+- **Activité récente** calculée localement, jamais persistée ni envoyée telle quelle :
+  cinq tâches ouvertes, deux terminées, cinq notes/procédures au plus (une note de tâche
+  ne compte qu’une fois, hors Google et archives), phrases de décision privilégiées.
+  **Copier le tout** donne le résumé et l’activité à un agent externe.
+- **IA.** Le résumé (passage pertinent retrouvé dans un long texte) et les extraits
+  d’activité accompagnent l’assistant (projet affiché ou nommé), « Proposer des tâches »,
+  Compléter, les suggestions, les procédures, la recherche de doc, les fusions, la
+  priorisation, les conseils, la replanification, le bilan du jour et les suivis
+  automatiques — avec les décochages habituels dans « Contexte utilisé par l’IA ». Les
+  périmètres ciblés restent ciblés : note seule, mise en page, fusions et planification
+  ne reçoivent que le texte manuel, jamais l’activité élargie (§113).
+- `./scripts/check.sh` passe avec **2 535 tests** dont un échec attendu (410 API ·
+  1 781 front · 52 desktop · 61 scripts · 45 Worker · 11 relais · 153 navigateur ·
+  22 Electron). Tests : `projects`, `backup`, `migration`, `outbox`, `sync-merge`,
+  `ai-context`, `ai-chat`, `ai-overview`, `App.tasks`, `App.writing`, `App.ai`,
+  `App.shared`, `localApi`, `follow-up-controller`, `OverviewAiActions`,
+  `e2e/project-strip.spec.ts` (Contexte : enregistrement, activité, réouverture).
+
 ## Assistant plus simple, flèches draw.io réglables — 2026-12-15, v0.111.0
 
 - **Assistant (§111).** Les réponses partent en texte simple et court par défaut :

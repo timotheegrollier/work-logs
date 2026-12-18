@@ -487,6 +487,48 @@ describe('tâches', () => {
 });
 
 describe('projets et fichiers', () => {
+  test('le résumé du contexte suit le projet, la sauvegarde, la boîte mobile et la synchro', async () => {
+    const { id, context_summary } = await localApi.createProject({ name: 'MM', context_summary: '  # Facturation  ' });
+    expect(context_summary).toBe('# Facturation');
+    const summary = '# Facturation\n\n- Acompte de 30 % pour les alevins.';
+    await localApi.updateProject(id, { context_summary: summary });
+    expect((await localApi.updateProject(id, { color: '#123456' })).context_summary).toBe(summary);
+    const outbox = await exportLocalOutbox();
+    expect(outbox.projects.find((p) => p.id === id)?.context_summary).toBe(summary);
+    const backup = JSON.parse(await (await localApi.exportBackup()).blob.text());
+    setLocalDatabase(createMemoryDatabase());
+    await importLocalBackup(backup);
+    expect((await localApi.state()).projects.find((p) => p.id === id)?.context_summary).toBe(summary);
+    const base = await localSyncSnapshot();
+    expect(base.projects.find((p) => p.id === id)?.context_summary).toBe(summary);
+    const remote = structuredClone(base);
+    remote.projects.find((p) => p.id === id)!.context_summary = 'Direction validée';
+    expect((await applySyncSnapshot(remote, base)).skipped).toBe(0);
+    expect((await localApi.state()).projects.find((p) => p.id === id)?.context_summary).toBe('Direction validée');
+    expect((await localApi.updateProject(id, { context_summary: '  \n' })).context_summary).toBeNull();
+  });
+
+  test('un résumé invalide est refusé sans altérer la saisie', async () => {
+    const limit = 'é'.repeat(12000);
+    await expect(localApi.createProject({ name: 'MM', context_summary: limit + 'a' })).rejects.toThrow('12 000');
+    const { id } = await localApi.createProject({ name: 'MM', context_summary: ' ' + limit });
+    await expect(localApi.updateProject(id, { context_summary: 42 as never })).rejects.toThrow('résumé du contexte');
+    expect((await localApi.state()).projects.find((p) => p.id === id)?.context_summary).toBe(limit);
+  });
+
+  test('la synchro garde le résumé modifié dans la même milliseconde', async () => {
+    const database = createMemoryDatabase();
+    setLocalDatabase(database);
+    const { id } = await localApi.createProject({ name: 'MM', context_summary: 'Avant' });
+    const base = await localSyncSnapshot();
+    const remote = structuredClone(base);
+    remote.projects.find((p) => p.id === id)!.context_summary = 'Depuis le bureau';
+    const projects = database.table<typeof base.projects[number]>('projects');
+    await projects.put({ ...(await projects.get(id))!, context_summary: 'Depuis le téléphone' });
+    expect((await applySyncSnapshot(remote, base)).skipped).toBe(1);
+    expect((await localApi.state()).projects.find((p) => p.id === id)?.context_summary).toBe('Depuis le téléphone');
+  });
+
   test('plusieurs dossiers du projet persistent dans l’état, les sauvegardes et la boîte mobile', async () => {
     const first = 'Procedures/TSE';
     const second = 'Archives/TSE';

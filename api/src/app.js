@@ -14,6 +14,7 @@ import { categoryFor, nextCategory, categoryDescendants, registerCategoryRoutes 
 import { checklistProgress } from './checklist.js';
 import { decodeProject, nextProjectFolders } from './project-folders.js';
 import { normalizeGithubRepo } from './github-repo.js';
+import { normalizeProjectContext } from './project-context.js';
 import { inheritTaskCategories } from './task-categories.js';
 import { createFollowUpAccess, registerFollowUpRoutes } from './follow-up-routes.js';
 import { assertExpectedTaskPlanning, taskPlanningUsesDocuments } from './task-planning.js';
@@ -735,10 +736,15 @@ export function createApp({ db, uploadDir, staticDir = null, google = null, auto
     if (!name) return bad(res, 'nom requis');
     let folders;
     let githubRepo;
-    try { folders = nextProjectFolders(b); githubRepo = normalizeGithubRepo(b.github_repo); } catch (error) { return bad(res, error.message); }
+    let contextSummary;
+    try {
+      folders = nextProjectFolders(b);
+      githubRepo = normalizeGithubRepo(b.github_repo);
+      contextSummary = normalizeProjectContext(b.context_summary);
+    } catch (error) { return bad(res, error.message); }
     const id = uid('pr_');
     const time = nowISO();
-    db.prepare('INSERT INTO projects (id,name,color,created_at,updated_at,shared_dir,shared_dirs,github_repo) VALUES (?,?,?,?,?,?,?,?)').run(
+    db.prepare('INSERT INTO projects (id,name,color,created_at,updated_at,shared_dir,shared_dirs,github_repo,context_summary) VALUES (?,?,?,?,?,?,?,?,?)').run(
       id,
       name,
       str(b.color) || '#4f7cff',
@@ -746,7 +752,8 @@ export function createApp({ db, uploadDir, staticDir = null, google = null, auto
       time,
       folders.shared_dir,
       JSON.stringify(folders.shared_dirs),
-      githubRepo
+      githubRepo,
+      contextSummary
     );
     res.status(201).json(getProject(id));
   });
@@ -759,16 +766,19 @@ export function createApp({ db, uploadDir, staticDir = null, google = null, auto
     if (!name) return bad(res, 'nom requis');
     let folders;
     let githubRepo;
+    let contextSummary;
     try {
       folders = nextProjectFolders(b, cur);
       githubRepo = pick(b, 'github_repo', cur.github_repo ?? null, normalizeGithubRepo);
+      contextSummary = pick(b, 'context_summary', cur.context_summary, normalizeProjectContext);
     } catch (error) { return bad(res, error.message); }
-    db.prepare('UPDATE projects SET name=?, color=?, shared_dir=?, shared_dirs=?, github_repo=?, updated_at=? WHERE id=?').run(
+    db.prepare('UPDATE projects SET name=?, color=?, shared_dir=?, shared_dirs=?, github_repo=?, context_summary=?, updated_at=? WHERE id=?').run(
       name,
       pick(b, 'color', cur.color, (v) => str(v) || cur.color),
       folders.shared_dir,
       JSON.stringify(folders.shared_dirs),
       githubRepo,
+      contextSummary,
       nowISO(),
       cur.id
     );

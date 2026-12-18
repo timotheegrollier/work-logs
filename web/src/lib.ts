@@ -67,9 +67,13 @@ export interface Project {
   shared_dirs?: string[];
   /** Dépôt GitHub relié, `propriétaire/dépôt` (ou null). */
   github_repo?: string | null;
+  /** Résumé saisi pour le projet. La synthèse automatique est calculée à la lecture. */
+  context_summary?: string | null;
   entries: number;
   open_tasks: number;
 }
+
+type ProjectInput = Pick<Project, 'name' | 'shared_dir' | 'shared_dirs' | 'github_repo' | 'context_summary'> & { color?: string };
 
 /** Rubriques GitHub d'un projet relié (`GET /api/projects/:id/github/:section`). */
 export type GithubSection = 'pulls' | 'actions' | 'issues' | 'commits' | 'releases';
@@ -705,9 +709,9 @@ export const remoteApi = {
   unlinkTaskDocument: (taskId: string, entryId: string) =>
     send<{ ok: true }>('DELETE', `/api/tasks/${taskId}/documents/${entryId}`),
 
-  createProject: (body: { name: string; color?: string; shared_dir?: string | null; shared_dirs?: string[]; github_repo?: string | null }) =>
+  createProject: (body: ProjectInput) =>
     send<Project>('POST', '/api/projects', body),
-  updateProject: (id: string, body: { name?: string; color?: string; shared_dir?: string | null; shared_dirs?: string[]; github_repo?: string | null }) =>
+  updateProject: (id: string, body: Partial<ProjectInput>) =>
     send<Project>('PUT', `/api/projects/${id}`, body),
   deleteProject: (id: string) => send<{ ok: true }>('DELETE', `/api/projects/${id}`),
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { api, type Project } from '../lib';
+import { ProjectContext } from './ProjectContext';
 
 /** À partir de là, la liste de gestion propose de retrouver un projet par son nom. */
 const FILTER_FROM = 8;
@@ -131,7 +132,7 @@ export function ProjectBar({
         aria-label="Gérer les projets"
         aria-haspopup="dialog"
         aria-expanded={sheet !== null}
-        title="Créer, renommer, recolorer ou supprimer des projets"
+        title="Gérer les projets et leur résumé du contexte"
         onClick={() => setSheet('manage')}
       >
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -182,6 +183,7 @@ function ProjectManager({
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
   const [choosing, setChoosing] = useState(picking);
+  const [context, setContext] = useState<Project | null>(null);
 
   useLayoutEffect(() => {
     const el = dialog.current;
@@ -389,6 +391,16 @@ function ProjectManager({
                     {project.entries} entrée{project.entries > 1 ? 's' : ''}
                   </span>
                 )}
+                <button
+                  type="button"
+                  className={'project-context-btn' + (project.context_summary ? ' is-set' : '')}
+                  aria-haspopup="dialog"
+                  aria-label={`Résumé du contexte de ${project.name}`}
+                  title="Résumé du contexte"
+                  onClick={() => setContext(project)}
+                >
+                  Contexte
+                </button>
                 <button className="icon project-delete" aria-label={`Supprimer ${project.name}`} onClick={() => remove(project)}>
                   ✕
                 </button>
@@ -397,6 +409,13 @@ function ProjectManager({
           </ul>
         )}
       </div>
+      {context && (
+        <ProjectContext
+          project={projects.find((project) => project.id === context.id) ?? context}
+          onChanged={onChanged}
+          onClose={() => setContext(null)}
+        />
+      )}
     </dialog>,
     document.body
   );

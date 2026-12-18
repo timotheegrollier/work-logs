@@ -613,6 +613,8 @@ describe('organiser les tâches', () => {
         { id: 'tk_todo', title: 'Travail à faire', project_id: 'pr_b' },
       ],
     });
+    await clientApi.updateProject('pr_a', { context_summary: 'Contrôle des factures' });
+    await clientApi.updateProject('pr_b', { context_summary: 'Contexte masqué par la vue' });
     const diverted = globalThis.fetch;
     let finish!: (response: Response) => void;
     let sent = '';
@@ -628,6 +630,8 @@ describe('organiser les tâches', () => {
     await user.click(within(views).getByRole('button', { name: 'En cours 1' }));
     fireEvent.click(await aiAction('Prioriser les tâches', board(), 'Assistance IA des tâches'));
     await waitFor(() => expect(sent).toContain('Travail en cours'));
+    expect(sent).toContain('Contrôle des factures');
+    expect(sent).not.toContain('Contexte masqué par la vue');
     expect(sent).not.toContain('Travail à faire');
     await user.click(within(views).getByRole('button', { name: 'Toutes' }));
     await act(async () => finish({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '[{"n":1,"priority":"high"}]' } }] }) } as Response));
@@ -1292,6 +1296,74 @@ describe('projets', () => {
     expect(projects.queryByText(/Aucun projet/)).not.toBeInTheDocument();
   });
 
+  test('le résumé du contexte garde le Markdown et actualise l’activité du seul projet, copiable avec lui', async () => {
+    const user = userEvent.setup();
+    seedData(api.db, {
+      projects: [{ id: 'a', name: 'Atelier' }, { id: 'b', name: 'Commerce' }],
+      entries: [
+        { id: 'n', title: 'Arbitrage', content_md: 'Décision de séparer les devis.', project_id: 'a' },
+        { id: 'x', title: 'Autre chantier', project_id: 'b' },
+      ],
+    });
+    render(<App />);
+    const projects = await openProjects();
+    const open = async () => {
+      fireEvent.click(projects.getByRole('button', { name: 'Résumé du contexte de Atelier' }));
+      return within(await screen.findByRole('dialog', { name: /Atelier Résumé du contexte/ }));
+    };
+    const first = await open();
+    const markdown = '# Périmètre\nFactures dans **Odoo**.';
+    fireEvent.change(first.getByLabelText('Résumé du contexte'), { target: { value: '  ' + markdown + '  ' } });
+    fireEvent.click(first.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(screen.queryByLabelText('Résumé du contexte')).not.toBeInTheDocument());
+    expect(row(api.db, 'SELECT context_summary FROM projects WHERE id=?', 'a').context_summary).toBe(markdown);
+    expect(row(api.db, 'SELECT context_summary FROM projects WHERE id=?', 'b').context_summary).toBeNull();
+
+    await clientApi.createTask({ title: 'Ajouter les acomptes', project_id: 'a' });
+    const updated = await open();
+    expect(updated.getByLabelText('Résumé du contexte')).toHaveValue(markdown);
+    await updated.findByText(/Ajouter les acomptes/);
+    await user.click(updated.getByRole('button', { name: 'Copier le tout' }));
+    const copied = await navigator.clipboard.readText();
+    expect(copied).toContain(markdown);
+    expect(copied).toContain('Décision de séparer les devis');
+    expect(copied).toContain('Ajouter les acomptes');
+    expect(copied).not.toContain('Autre chantier');
+
+    fireEvent.change(updated.getByLabelText('Résumé du contexte'), { target: { value: '' } });
+    fireEvent.click(updated.getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(screen.queryByLabelText('Résumé du contexte')).not.toBeInTheDocument());
+    expect(row(api.db, 'SELECT context_summary FROM projects WHERE id=?', 'a').context_summary).toBeNull();
+  });
+
+  test('le résumé du contexte protège la saisie à la fermeture et en cas d’erreur', async () => {
+    seedData(api.db, { projects: [{ id: 'p', name: 'MM' }] });
+    render(<App />);
+    const projects = await openProjects();
+    fireEvent.click(projects.getByRole('button', { name: 'Résumé du contexte de MM' }));
+    const modal = screen.getByRole('dialog', { name: /MM Résumé du contexte/ });
+    const field = within(modal).getByLabelText('Résumé du contexte');
+    const save = within(modal).getByRole('button', { name: 'Enregistrer' });
+    fireEvent.change(field, { target: { value: 'x'.repeat(12001) } });
+    expect(save).toBeDisabled();
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(field, { target: { value: 'Mon brouillon' } });
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    fireEvent(modal, new Event('cancel', { cancelable: true }));
+    expect(field).toHaveValue('Mon brouillon');
+    const guard = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(guard);
+    expect(guard.defaultPrevented).toBe(true);
+    vi.spyOn(clientApi, 'updateProject').mockRejectedValueOnce(new Error('Serveur inaccessible'));
+    fireEvent.click(save);
+    expect(await within(modal).findByRole('alert')).toHaveTextContent('Serveur inaccessible');
+    expect(field).toHaveValue('Mon brouillon');
+    fireEvent.click(within(modal).getByRole('button', { name: 'Fermer' }));
+    expect(modal).not.toBeInTheDocument();
+    expect(projects.getByLabelText('Nom de MM')).toBeInTheDocument();
+    expect(row(api.db, 'SELECT context_summary FROM projects').context_summary).toBeNull();
+  });
+
   test('renomme un projet', async () => {
     const user = userEvent.setup();
     seedData(api.db, { projects: [{ id: 'pr_a', name: 'Avant' }] });
@@ -1861,6 +1933,7 @@ describe('vue d’ensemble des projets', () => {
         { id: 'en_skip', title: 'Note exclue', content_md: 'SECRET NON ENVOYÉ', project_id: 'pr_a' },
       ],
     });
+    await clientApi.updateProject('pr_a', { context_summary: 'Sécuriser le circuit avant le contrôle' });
     for (const id of ['en_keep', 'en_skip']) api.db.prepare('INSERT INTO task_entries (task_id,entry_id,created_at) VALUES (?,?,?)').run('tk_a', id, new Date().toISOString());
     mockAiSuggest(JSON.stringify({
       summary: 'Commence par la fuite de la pompe, puis vérifie le joint.',
@@ -1887,6 +1960,7 @@ describe('vue d’ensemble des projets', () => {
     ]);
     expect(within(answer).getByRole('region', { name: 'Résumé des conseils IA' })).toHaveTextContent('Commence par la fuite de la pompe, puis vérifie le joint.');
     const prompt = (aiBodies[0] as { messages: { content: string }[] }).messages[1].content;
+    expect(prompt).toContain('Sécuriser le circuit avant le contrôle');
     expect(prompt).toContain('La pompe fuit depuis lundi.');
     expect(prompt).not.toContain('SECRET NON ENVOYÉ');
     expect(row(api.db, 'SELECT status, priority FROM tasks WHERE id=?', 'tk_a')).toMatchObject({ status: 'todo', priority: 'normal' });

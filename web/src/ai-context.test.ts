@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { api, type AppState, type Entry, type EntrySummary, type Task } from './lib';
-import { contextWords, loadAiContext, readProjectAiBrief, saveProjectAiBrief, selectedAiContext } from './ai-context';
-import { buildSuggestPrompt } from './ai-suggest';
+import { contextWords, loadAiContext, relevantProjectSummary, readProjectAiBrief, saveProjectAiBrief, selectedAiContext } from './ai-context';
+import { projectActivity } from './project-context';
+import { buildCompleteNotePrompt, buildProofreadPrompt, buildSuggestPrompt } from './ai-suggest';
 import { seedData, useRealApi } from './test/server';
 
 afterEach(() => {
@@ -569,5 +570,91 @@ describe('fiche IA facultative par projet', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('refusé'); });
     expect(readProjectAiBrief('p1')).toBe('');
     expect(() => saveProjectAiBrief('p1', 'Atelier')).not.toThrow();
+  });
+});
+
+describe('résumé du contexte du projet', () => {
+  test('suit les écritures, changements de statut, déplacements et suppressions sans toucher au texte saisi', async () => {
+    const server = await useRealApi();
+    try {
+      const manual = '# MM\nFacturation des alevins avec Odoo.';
+      const project = await api.createProject({ name: 'MM', context_summary: manual });
+      const other = await api.createProject({ name: 'Autre', context_summary: 'Données privées' });
+      const project_id = project.id;
+      saveProjectAiBrief(project_id, 'Répondre en français.');
+      const activity = async () => projectActivity(await api.state(), project_id);
+      expect(await activity()).toBe('');
+      const task = await api.createTask({ title: 'Ajouter les acomptes', priority: 'high', due_date: '2027-01-21', project_id, content_md: 'Afficher la TVA.' });
+      const note = await api.createEntry({ title: 'Arbitrage', project_id, content_md: 'Réunion terminée. Taux validé de 30 %.' });
+      const archived = await api.createEntry({ title: 'Ancien accord', project_id, content_md: 'Secret archivé' });
+      await api.updateEntry(archived.id, { archived: 1 });
+      await api.createEntry({ title: 'Privé', project_id: other.id, content_md: 'Autre projet' });
+      const output = await activity();
+      expect(output).toContain('Taux validé de 30 %');
+      expect(output).toContain('priorité haute, échéance 2027-01-21');
+      expect(output.match(/Ajouter les acomptes/g)).toHaveLength(1);
+      expect(output).not.toMatch(/Réunion terminée|Secret archivé|Privé/);
+      const loaded = await loadAiContext({ projectId: project_id, title: 'Nouvelle interface' });
+      const prompt = buildCompleteNotePrompt('Nouvelle interface', selectedAiContext(loaded, []));
+      expect(prompt.user).toContain('Facturation des alevins avec Odoo');
+      expect(prompt.user).toContain('Répondre en français.');
+      expect(prompt.user).toContain('Taux validé de 30 %');
+      expect(prompt.user).not.toContain(note.id);
+      expect(prompt.user).not.toMatch(/Données privées|Autre projet|Secret archivé/);
+      const filtered = selectedAiContext(loaded, [note.id, task.entry_id]);
+      expect(buildSuggestPrompt('Nouvelle interface', filtered).user).not.toMatch(/Arbitrage|30 %|Ajouter les acomptes/);
+      const proofread = buildProofreadPrompt('Nouvelle interface', 'Texte.', '', false, 'markdown', loaded);
+      expect(proofread.user).toContain('Facturation des alevins avec Odoo');
+      expect(proofread.user).not.toMatch(/Arbitrage|30 %|Ajouter les acomptes/);
+      await api.updateTask(task.id, { status: 'done' });
+      await api.updateEntry(note.id, { content_md: 'Décision modifiée à 25 %.' });
+      expect(await activity()).toContain('Terminée — Ajouter les acomptes');
+      expect(await activity()).not.toContain('Afficher la TVA');
+      expect(await activity()).toContain('25 %');
+      expect(await activity()).not.toContain('30 %');
+      await api.updateEntry(note.id, { project_id: other.id });
+      expect(await activity()).not.toContain('25 %');
+      await api.deleteEntry(note.id);
+      expect(projectActivity(await api.state(), other.id)).not.toContain('25 %');
+      expect((await api.state()).projects.find(({ id }) => id === project_id)?.context_summary).toBe(manual);
+      await api.updateProject(project.id, { context_summary: null });
+      expect((await loadAiContext({ projectId: project_id, title: 'Nouvelle interface' })).projectSummary).toBeUndefined();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('une note de tâche décochée disparaît aussi du planning et du vocabulaire', async () => {
+    const linked = summary('pompe', { title: 'Pompe zirchon' });
+    mockState([linked], [task('t', { title: linked.title, entry_id: linked.id, due_date: '2027-01-21' })]);
+    vi.spyOn(api, 'entry').mockResolvedValue(entry(linked));
+    const loaded = await loadAiContext({ projectId: 'p1', title: 'Pompe' });
+    expect(loaded.relatedTaskPlanning?.[0].title).toBe(linked.title);
+    const filtered = selectedAiContext(loaded, [linked.id]);
+    expect(filtered.sources).toEqual([]);
+    expect(filtered.relatedTasks).toEqual([]);
+    expect(filtered.relatedTaskPlanning).toEqual([]);
+    expect(filtered.vocabulary).not.toContain('zirchon');
+  });
+
+  test('privilégie la section utile d’un long fichier de consignes avec un budget fixe', () => {
+    const project = { context_summary: '# Projet MM\n' + 'Notes de version. '.repeat(350) + '\n\n## Facturation\n\nÉviter une double saisie dans Odoo.' };
+    const summary = relevantProjectSummary(project, contextWords('Facturation alevins'));
+    expect(summary).toContain('# Projet MM');
+    expect(summary).toContain('Éviter une double saisie dans Odoo.');
+    expect(summary.length).toBeLessThanOrEqual(4000);
+  });
+
+  test('limite les lignes récentes, sans Google, doublon de tâche ni éléments d’un autre projet', () => {
+    const entries = Array.from({ length: 30 }, (_, i) => summary('n' + i, { title: 'Note ' + i, updated_at: String(100 + i) }));
+    const tasks = Array.from({ length: 25 }, (_, i) => task('t' + i, { title: 'Tâche ' + i, updated_at: String(100 + i) }));
+    entries.push(summary('key', { title: 'Arbitrage', excerpt: 'Décision importante.', updated_at: '001' }));
+    entries.push(summary('g', { google_tab_id: 'google', title: 'Google privé' }), summary('a', { title: 'Autre projet', project_id: 'p2' }));
+    const result = projectActivity({ entries, tasks }, 'p1');
+    expect(result.split('\n').length).toBeLessThanOrEqual(12);
+    expect(result).toContain('Note 29');
+    expect(result).toContain('Décision importante.');
+    expect(result).toContain('Tâche 24');
+    expect(result).not.toMatch(/Note 0|Tâche 0|Google privé|Autre projet/);
   });
 });

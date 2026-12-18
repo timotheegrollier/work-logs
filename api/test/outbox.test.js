@@ -40,6 +40,25 @@ function mockGoogle(box) {
 }
 
 describe('boîte mobile', () => {
+  test('un ancien client peut renommer un projet sans effacer son résumé', async () => {
+    const payload = outbox({ entries: [], tasks: [], task_entries: [], attachments: [] });
+    const [project] = payload.projects;
+    project.context_summary = 'Déploiement';
+    const api = await startApi({ google: mockGoogle({ payload }) });
+    try {
+      const imported = async () => {
+        assert.equal((await api.post('/api/google/outbox/ob-1/import')).status, 200);
+        return (await api.get('/api/state')).body.projects[0].context_summary;
+      };
+      assert.equal(await imported(), 'Déploiement');
+      delete project.context_summary;
+      Object.assign(project, { name: 'Nouveau nom', updated_at: '2026-09-18T11:00:00.000Z' });
+      assert.equal(await imported(), 'Déploiement');
+      Object.assign(project, { context_summary: null, updated_at: T1 });
+      assert.equal(await imported(), null);
+    } finally { await api.close(); }
+  });
+
   test('la boîte mobile conserve tous les dossiers et propage les éditions récentes et la déliaison', async () => {
     const payload = outbox({ entries: [], tasks: [], task_entries: [], attachments: [] });
     Object.assign(payload.projects[0], { shared_dirs: ['TSE', 'Archives'], updated_at: T0 });

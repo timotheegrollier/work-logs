@@ -133,6 +133,18 @@ test('projet supprimé : entrées et tâches détachées, jamais orphelines', ()
   asBackup(merged);
 });
 
+test('la synchronisation conserve le résumé absent d’un ancien client et propage un effacement explicite', () => {
+  const edited = asBackup(snap({ projects: [project('pr_mm', 10, { context_summary: 'Facturation' })] }));
+  const legacy = asBackup(snap({ projects: [project('pr_mm', 20, { name: 'MM' })] }));
+  const cleared = asBackup(snap({ projects: [project('pr_mm', 30, { context_summary: null })] }));
+  for (const [left, right] of [[edited, legacy], [legacy, edited]]) {
+    const { merged } = mergeSnapshots(left, right, NOW);
+    assert.equal(merged.projects[0].name, 'MM');
+    assert.equal(merged.projects[0].context_summary, 'Facturation');
+    assert.equal(mergeSnapshots(merged, cleared, NOW).merged.projects[0].context_summary, null);
+  }
+});
+
 test('renommer un projet se propage : le plus récent gagne', () => {
   const { merged } = mergeSnapshots(snap({ projects: [project('pr_a', 5, { name: 'Ancien' })] }), snap({ projects: [project('pr_a', 9, { name: 'Nouveau' })] }), NOW);
   assert.equal(merged.projects[0].name, 'Nouveau');

@@ -767,7 +767,7 @@ function ChatPane({
                 <button className="ghost ai-chat-project-ideas" type="button" disabled={reading}
                   onClick={() => { focusField(); onSend(PROJECT_TASK_IDEAS_PROMPT); }}>
                   <span className="ai-chat-starter-icon"><ChatIcon name="sparkle" /></span>
-                  <span><strong>Proposer des tâches</strong><small>À partir des titres de tes projets, tâches et notes. Rien n’est écrit sans ton clic.</small></span>
+                  <span><strong>Proposer des tâches</strong><small>À partir des résumés de tes projets, tâches et notes. Rien n’est écrit sans ton clic.</small></span>
                   <ChatIcon name="next" />
                 </button>
                 {/* La clé rejoue l’entrée animée des cartes à chaque tirage. */}
@@ -960,7 +960,7 @@ function ChatPane({
           <details className="overview-ai-scope ai-chat-data">
             <summary>Données envoyées au service IA</summary>
             <p>Les demandes suggérées sont tirées sur cet appareil : elles n’envoient rien au service IA.</p>
-            <p>Le service IA reçoit ta demande, les derniers échanges, ton profil, les repères du projet affiché, le nom des projets et catégories, les tâches pertinentes, le titre de la note ouverte et le début des notes utiles. Il peut lire le texte de notes et procédures locales dans une limite de taille. Pour un document Google, il reçoit le titre et la date seuls. Une recherche dans le dossier partagé lui transmet les chemins trouvés.</p>
+            <p>Le service IA reçoit ta demande, les derniers échanges, ton profil, les repères du projet affiché, les résumés et l’activité récente des projets concernés, le nom des projets et catégories, les tâches pertinentes, le titre de la note ouverte et le début des notes utiles. Il peut lire le texte de notes et procédures locales dans une limite de taille. Pour un document Google, il reçoit le titre et la date seuls. Une recherche dans le dossier partagé lui transmet les chemins trouvés.</p>
             <p>Les pièces jointes sont utilisées à l’envoi et peuvent resservir dans cette conversation. WorkLogs extrait le texte des fichiers Word, Excel et texte. Avec le service gratuit, le Worker WorkLogs hébergé chez Cloudflare convertit les PDF en texte. Le modèle reçoit seulement l’extrait du PDF. Les images peuvent être envoyées telles quelles. Pour une pièce marquée « Non lu », le modèle ne reçoit que son nom et son type. Les liens GitHub peuvent être lus avec la connexion GitHub locale. Seul l’extrait lu est transmis au service IA.</p>
             <label className="ai-chat-content-setting">
               <input type="checkbox" checked={allowSharedContent} onChange={(event) => onAllowShared(event.target.checked)} />

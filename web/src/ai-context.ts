@@ -1,5 +1,6 @@
-import { api, type EntrySummary } from './lib';
+import { api, type EntrySummary, type Project } from './lib';
 import { compactTitles, recurringVocabulary, type AiWorkContext } from './ai-suggest';
+import { activityLines, projectSummary } from './project-context';
 import { richToMarkdown } from './rich-markdown';
 
 const PROJECT_CONTEXTS_KEY = 'worklogs-ai-project-contexts';
@@ -98,7 +99,7 @@ function contextParagraphs(text: string): string[] {
  * document choisi par son titre ou son lien garde le repli borné habituel.
  * Un paragraphe très long est fenêtré autour du premier mot pertinent.
  */
-function relevantExcerpt(text: string, keywords: Set<string>): string {
+function relevantExcerpt(text: string, keywords: Set<string>, limit = MAX_SOURCE_TEXT): string {
   const paragraphs = contextParagraphs(text);
   const scored = paragraphs.map((paragraph, index) => ({
     paragraph, index, score: matches(paragraph, keywords), level: /^(#{1,6})\s+/.exec(paragraph)?.[1].length ?? 0,
@@ -126,8 +127,8 @@ function relevantExcerpt(text: string, keywords: Set<string>): string {
     .sort((a, b) => b.score - a.score || a.index - b.index);
   const chosen: { text: string; index: number }[] = [];
   // Réserver les marques d'omission évite de raccorder deux passages comme s'ils
-  // étaient contigus ; le texte final reste sous le même plafond de 2 000 caractères.
-  let remaining = MAX_SOURCE_TEXT - 10;
+  // étaient contigus ; le texte final reste sous le plafond choisi.
+  let remaining = limit - 10;
   for (const item of ranked) {
     const separator = chosen.length ? 7 : 0;
     const available = remaining - separator;
@@ -149,6 +150,17 @@ function relevantExcerpt(text: string, keywords: Set<string>): string {
   return (chosen[0].index ? '[…]\n\n' : '')
     + chosen.map((item, index) => (index ? (item.index > chosen[index - 1].index + 1 ? '\n\n[…]\n\n' : '\n\n') : '') + item.text).join('')
     + (chosen.at(-1)!.index < paragraphs.length - 1 ? '\n\n[…]' : '');
+}
+
+/** Le début fixe les objectifs. Dans un long AGENTS.md, retrouver aussi les
+ * passages qui concernent la demande, même s'ils figurent tout à la fin. */
+export function relevantProjectSummary(project: Pick<Project, 'context_summary'>, keywords: Set<string>, limit = 4000): string {
+  const full = project.context_summary?.trim();
+  if (!full || full.length <= limit || !keywords.size) return projectSummary(project, limit);
+  const start = Math.floor(limit / 4);
+  const rest = full.slice(start);
+  if (!matches(rest, keywords)) return projectSummary(project, limit);
+  return full.slice(0, start) + '\n[…]\n' + relevantExcerpt(rest, keywords, limit - start - 5);
 }
 
 export interface LoadAiContextOptions {
@@ -245,25 +257,34 @@ export async function loadAiContext(options: LoadAiContextOptions): Promise<AiWo
     .sort((a, b) => Number(b.linked) - Number(a.linked) || b.score - a.score || a.index - b.index);
   const openTasks = rankedOpenTasks.map(({ task }) => task);
   const relatedTaskTitles = compactTitles(openTasks.map((task) => task.title));
-  const planningTitles = relatedTaskTitles;
-  const relatedTaskPlanning = planningTitles.flatMap((title) => {
-    const task = openTasks.find((candidate) => compactTitles([candidate.title])[0] === title);
-    if (!task) return [];
+  const related = relatedTaskTitles.map((title) => ({
+    title, task: openTasks.find((candidate) => compactTitles([candidate.title])[0] === title)!,
+  }));
+  const relatedTaskPlanning = related.map(({ title, task }) => {
     const date = task.due_date && /^\d{4}-\d{2}-\d{2}$/.test(task.due_date) ? new Date(`${task.due_date}T00:00:00Z`) : null;
-    return [{ title, priority: task.priority === 'high' || task.priority === 'low' ? task.priority : 'normal' as const,
-      due_date: date && !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === task.due_date ? task.due_date : null }];
+    return { title, priority: task.priority === 'high' || task.priority === 'low' ? task.priority : 'normal' as const,
+      due_date: date && !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === task.due_date ? task.due_date : null };
   });
   const vocabularyInputs = {
-    tasks: relatedTaskTitles,
+    tasks: related.map(({ title, task }) => ({ title, entryId: task.entry_id })),
     entries: sources.map((source) => ({ id: source.id, title: source.title })),
   };
+  const project = state.projects.find(({ id }) => id === options.projectId);
+  // Ne pas faire revenir un document décoché, la note en cours ou une tâche
+  // déjà donnée au modèle. Sans texte saisi, conserver la sélection ciblée.
+  const skip = new Set([...linkedTaskDocuments, ...sources.map(({ id }) => id), ...openTasks.map(({ id }) => id)]);
+  if (options.taskId) skip.add(options.taskId);
   return {
-    project: state.projects.find((project) => project.id === options.projectId)?.name,
+    project: project?.name,
+    ...(project?.context_summary && {
+      projectSummary: relevantProjectSummary(project, keywords),
+      projectActivity: activityLines(state, project.id, skip),
+    }),
     projectBrief: readProjectAiBrief(options.projectId),
     sources,
     relatedTasks: relatedTaskTitles,
     relatedTaskPlanning,
-    vocabulary: recurringVocabulary([...vocabularyInputs.tasks, ...vocabularyInputs.entries.map((entry) => entry.title)]),
+    vocabulary: recurringVocabulary([...relatedTaskTitles, ...vocabularyInputs.entries.map((entry) => entry.title)]),
     vocabularyInputs,
   };
 }
@@ -285,11 +306,16 @@ export function selectedAiContext(context: AiWorkContext, excludedIds: string[])
     return true;
   });
   const selectedIds = new Set(sources?.map((source) => source.id));
+  const removed = new Set(vocabularyInputs?.tasks.filter(({ entryId }) => excluded.has(entryId)).map(({ title }) => title));
+  const relatedTasks = context.relatedTasks?.filter((title) => !removed.has(title));
   return {
     ...selected,
+    relatedTasks,
+    relatedTaskPlanning: context.relatedTaskPlanning?.filter(({ title }) => !removed.has(title)),
+    ...(context.projectActivity && { projectActivity: context.projectActivity.filter(({ id }) => !excluded.has(id)) }),
     sources,
     vocabulary: vocabularyInputs
-      ? recurringVocabulary([...vocabularyInputs.tasks, ...vocabularyInputs.entries.filter((entry) => selectedIds.has(entry.id)).map((entry) => entry.title)])
+      ? recurringVocabulary([...(relatedTasks ?? []), ...vocabularyInputs.entries.filter((entry) => selectedIds.has(entry.id)).map((entry) => entry.title)])
       : context.vocabulary,
   };
 }

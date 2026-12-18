@@ -441,7 +441,8 @@ limites. Les anciens réglages par défaut Gemini, OpenRouter et OVHcloud passen
 
 Tu peux aussi renseigner **Mon contexte de travail** et le **Contexte IA du projet** pour
 indiquer l’objectif, les contraintes et le vocabulaire utile. Chaque fiche reste sur cet
-appareil. Le contexte du projet s’ouvre sur la fiche du projet sélectionné dans le bandeau.
+appareil. Ces consignes complètent le **Résumé du contexte** enregistré avec le projet
+dans **Gérer les projets → Contexte**.
 
 Un clic d'assistance lit aussi des documents locaux du même projet : documents liés
 d'abord, puis notes et procédures dont le titre, l'extrait ou le texte entier correspond au
@@ -467,7 +468,7 @@ reste à côté de sa zone de sous-tâches, qu'il remplit. Dans une note, la sug
 tâches est rangée dans ce même menu **✨ IA**.
 
 **Contexte utilisé par l'IA** apparaît après la première demande : déplier pour lire
-les extraits et décocher une source pour les demandes suivantes. Une modification de
+le résumé, consulter les extraits et décocher une source ou une ligne d’activité pour les demandes suivantes. Une modification de
 sélection retire les propositions en attente issues de l'ancienne sélection. Une source
 décochée ne contribue plus non plus au vocabulaire calculé depuis son titre. Après **Mise en
 page**, le panneau signale que seul le vocabulaire des documents part, et ne liste plus les
@@ -572,8 +573,9 @@ un message composé uniquement de pièces jointes.
 
 Dans une nouvelle conversation, **Proposer des tâches** demande à l’IA jusqu’à quatre
 actions concrètes pour le projet affiché, ou pour les projets récents si le filtre est sur
-« Tout ». La demande utilise les noms des projets, quelques titres de tâches et de notes,
-et les statuts des tâches. **Autres propositions de tâches** relance la génération en
+« Tout ». La demande utilise les noms des projets, leurs consignes, quelques titres de tâches
+et de notes et les statuts des tâches. Si tu as renseigné un résumé, il accompagne la
+demande avec des extraits de l’activité récente. **Autres propositions de tâches** relance la génération en
 écartant les titres déjà proposés. Chaque tâche est un brouillon à relire et à appliquer.
 
 - « Mets la tâche de contrôle en cours, donne-lui une échéance vendredi et classe-la dans Infra. »
@@ -616,7 +618,8 @@ Une proposition appliquée affiche un bouton pour ouvrir le résultat dans WorkL
 créée donne accès à sa carte et à son brouillon lié.
 
 Le service externe reçoit la demande, les derniers échanges de la conversation, le profil, le
-projet et ses repères, les catégories et des résumés des tâches, des entrées et de leurs liens.
+projet et ses repères, le résumé des projets concernés, les catégories et des résumés des tâches,
+des entrées et de leurs liens.
 Quand une demande en a besoin, l’assistant peut consulter le texte d’entrées locales et les noms du partage.
 Pour les documents Google associés, le fournisseur reçoit les titres et les dates.
 WorkLogs extrait sur l’appareil le texte des fichiers Word, Excel et texte. **WorkLogs gratuit**
@@ -701,8 +704,31 @@ trouvé. **Gérer les projets**, au pied de la liste, passe à la gestion décri
 **Gérer les projets** (au bout de la rangée ; au pied de la liste sur téléphone) ouvre une fenêtre
 par-dessus l'écran — sous le bouton sur ordinateur, depuis le bas sur téléphone — pour en
 créer, les renommer (Entrée valide, Échap annule), changer leur couleur, les supprimer. Au-delà
-de sept projets, **Retrouver un projet** filtre la liste. Supprimer un projet ne supprime
-**rien** : les entrées et les tâches restent, simplement détachées.
+de sept projets, **Retrouver un projet** filtre la liste. Supprimer un projet efface son résumé
+manuel. Ses entrées et ses tâches restent accessibles sans projet.
+
+### Résumé du contexte
+
+Dans **Gérer les projets**, clique sur **Contexte** sur la ligne du projet. Colle les passages
+utiles de ton `AGENTS.md` ou `CLAUDE.md`, ou écris tes propres consignes. Indique l’objectif, les
+outils, les décisions durables et les règles à respecter. Tu peux conserver les titres et les
+listes Markdown. Évite les secrets et les clés d’accès. Clique sur **Enregistrer**.
+
+**Activité récente** se recalcule localement à partir des tâches, notes et procédures du projet.
+Les tâches importantes et les notes épinglées gardent une place aux côtés des dernières
+modifications. WorkLogs privilégie les phrases qui signalent une décision, un objectif ou un
+blocage dans le début des notes. Il ne modifie jamais tes consignes. **Copier le tout** permet
+de partager le texte et l’activité avec un agent externe de ton choix.
+
+Le texte manuel (12 000 caractères maximum) fait partie des sauvegardes et de la
+synchronisation Drive si tu l’utilises. Une fois ce texte renseigné, l’assistant et les
+outils IA peuvent recevoir un passage du résumé et, pour les suggestions et la rédaction,
+des extraits de l’activité récente. Pour cibler un projet depuis **Tout**, écris par exemple
+« Prépare un prompt pour la page devis du projet MM ». Une demande centrée sur une seule
+note, la mise en page, les fusions, le suivi automatique et les actions de planification
+conservent leur sélection de sources et reçoivent uniquement les repères manuels en complément.
+Vider le champ et enregistrer retire ce contexte supplémentaire. L’activité reste consultable
+dans le projet.
 
 ### Consulter et agir sur GitHub
 

@@ -54,7 +54,7 @@ client intégré (OAuth « Web ») passe par le relais de jetons `oauth-proxy/`,
 ## Base — tables synchronisées et tables de la machine
 
 ```sql
-projects(id, name, color, shared_dir, shared_dirs JSON|NULL, github_repo TEXT|NULL, created_at, updated_at)
+projects(id, name, color, shared_dir, shared_dirs JSON|NULL, github_repo TEXT|NULL, context_summary TEXT|NULL, created_at, updated_at)
 
 categories(id, name, project_id → projects ON DELETE CASCADE,
            parent_id → categories ON DELETE SET NULL, color, created_at, updated_at)
@@ -191,7 +191,7 @@ Deux points non évidents, couverts par `api/test/migration.test.js` :
 | POST · DELETE | `/api/tasks/:id/documents/:entryId` | associer ou retirer un document de référence local ou Google ; la note principale reste attachée |
 | POST | `/api/tasks/merge` | fusionne les notes des tâches choisies et conserve les références, en une transaction (contrat `entry-merge.js`) |
 | PATCH | `/api/tasks/:id/move` | `{status, position}` puis renumérotation |
-| POST · PUT · DELETE | `/api/projects[/:id]` | créer · renommer/recolorer · supprimer |
+| POST · PUT · DELETE | `/api/projects[/:id]` | créer · modifier le nom, la couleur ou le résumé manuel (`context_summary`, 12 000 caractères maximum, vide → NULL) · supprimer |
 | POST · PUT · DELETE | `/api/categories[/:id]` | créer · renommer/recolorer/reparent · supprimer en remontant contenu et enfants dans le parent |
 | POST | `/api/uploads` | multipart `file` + `entry_id` (obligatoire) |
 | GET | `/api/files/:stored` | télécharger (`Content-Disposition: attachment`, nom RFC 6266) |
@@ -317,6 +317,7 @@ une tâche, une entrée ou une association inconnue renvoie `404` avec un messag
 | `components/GoogleDrive.tsx` | dialogue Drive dédié : configuration, connexion, sauvegardes, pièces jointes, boîte mobile |
 | `components/GoogleDocuments.tsx` | fenêtre Documents Google : recherche, ouverture, projet, création, corbeille |
 | `components/TaskBoard.tsx` | ajout rapide, 3 colonnes (ou la liste rangée de « Tout », `overviewOrder`), glisser-déposer HTML5, ▶ en cours, édition en place, associations de documents, menu ✨ IA du panneau (priorités proposées, `prioritizeTasks`) et de la carte |
+| `components/ProjectContext.tsx` et `project-context.ts` | saisie du résumé manuel et sélection locale de l’activité récente par identifiant de projet |
 | `components/ProjectOverview.tsx` | vue d'ensemble des projets au centre (`projectProgress`) : une voie par projet, terminées comptées, nœuds des tâches ouvertes, barre d'avancement, dernière note |
 | `components/AiMenu.tsx` | menu « ✨ IA » : les actions IA d'une note, d'un fichier du partage ou d'une carte derrière un bouton (clavier du menu du compte) |
 | `components/ProjectBar.tsx` | pastilles de filtre + panneau de gestion repliable |

@@ -1,11 +1,22 @@
 import { useEffect, useState } from 'react';
-import { api, type Entry, type EntryMergeRequest, type Task } from '../lib';
+import { api, type Entry, type EntryMergeRequest, type Project, type Task } from '../lib';
 import { AiCancelled, mergeEntries, readAiSettings } from '../ai-suggest';
+import { readProjectAiBrief } from '../ai-context';
+import { projectSummary } from '../project-context';
 import { richToMarkdown } from '../rich-markdown';
 // @ts-expect-error — mêmes clés de source que l'API, calculées sur ce qui a été lu.
 import { entryMergeSourceKey, isRewritableNote, taskMergeSourceKey } from '../../../api/src/entry-merge.js';
 
 type Proposal = Omit<EntryMergeRequest, 'request_id'>;
+
+/** Une fusion ne lit que les sources choisies et les repères saisis pour leur projet commun. */
+function mergeContext(sources: Pick<Entry, 'project_id'>[], projects: Project[]) {
+  const projectId = sources[0]?.project_id;
+  if (!projectId || sources.some((source) => source.project_id !== projectId)) return;
+  const project = projects.find(({ id }) => id === projectId);
+  if (!project) return;
+  return { project: project.name, projectSummary: projectSummary(project), projectBrief: readProjectAiBrief(projectId) };
+}
 
 /**
  * Fusions d'entrées (§70) et de tâches (§73) : un appel IA propose un texte à
@@ -103,8 +114,9 @@ function MergeForm({ label, heading, reading, consequence, titleLabel, textLabel
   );
 }
 
-export function EntryMerge({ ids, onCancel, onMerged }: {
+export function EntryMerge({ ids, projects, onCancel, onMerged }: {
   ids: string[];
+  projects: Project[];
   onCancel: () => void;
   onMerged: (entry: Entry) => void;
 }) {
@@ -123,7 +135,9 @@ export function EntryMerge({ ids, onCancel, onMerged }: {
           propose: async (signal) => ({
             sources: entries.map((entry) => ({ id: entry.id, source_key: entryMergeSourceKey(entry) })),
             // Le texte plat d'une note riche perdrait liens et images, et les sources sont supprimées ensuite.
-            ...await mergeEntries({ ...readAiSettings(), signal }, entries.map((entry) => ({ ...entry, content_md: entry.content_json ? richToMarkdown(entry.content_json) : entry.content_md }))),
+            ...await mergeEntries({ ...readAiSettings(), signal }, entries.map((entry) => ({
+              ...entry, content_md: entry.content_json ? richToMarkdown(entry.content_json) : entry.content_md,
+            })), { context: mergeContext(entries, projects) }),
           }),
         };
       }}
@@ -134,8 +148,9 @@ export function EntryMerge({ ids, onCancel, onMerged }: {
   );
 }
 
-export function TaskMerge({ tasks, onCancel, onMerged }: {
+export function TaskMerge({ tasks, projects, onCancel, onMerged }: {
   tasks: Task[];
+  projects: Project[];
   onCancel: () => void;
   onMerged: (entry: Entry) => void;
 }) {
@@ -149,6 +164,8 @@ export function TaskMerge({ tasks, onCancel, onMerged }: {
       textLabel="Note de la tâche fusionnée"
       load={async () => {
         const documents = await Promise.all(tasks.map((task) => Promise.all(task.documents.map((document) => api.entry(document.id)))));
+        // La note principale peut avoir changé de projet depuis la sélection de la tâche.
+        const primaryNotes = documents.flatMap((notes, index) => notes.filter((note) => note.id === tasks[index].entry_id));
         const seen = new Set<string>();
         const sources = tasks.map((task, index) => ({
           title: task.title,
@@ -162,7 +179,7 @@ export function TaskMerge({ tasks, onCancel, onMerged }: {
           names: tasks.map((task) => task.title),
           propose: async (signal) => ({
             sources: tasks.map((task, index) => ({ id: task.id, source_key: taskMergeSourceKey(task, documents[index]) })),
-            ...await mergeEntries({ ...readAiSettings(), signal }, sources, { tasks: true }),
+            ...await mergeEntries({ ...readAiSettings(), signal }, sources, { tasks: true, context: mergeContext([...tasks, ...primaryNotes], projects) }),
           }),
         };
       }}

@@ -13,7 +13,7 @@ interface Props {
 
 /** Les documents complémentaires restent consultables et révocables avant l'envoi. */
 export function AiContextDetails({ context, excludedIds, onExcludedChange, showTaskPlanning = false, vocabularyOnly = false }: Props) {
-  const vocabulary = selectedAiContext(context, excludedIds).vocabulary;
+  const { vocabulary, relatedTasks, relatedTaskPlanning } = selectedAiContext(context, excludedIds);
   const toggle = (id: string) => onExcludedChange(excludedIds.includes(id)
     ? excludedIds.filter((excluded) => excluded !== id)
     : [...excludedIds, id]);
@@ -22,6 +22,17 @@ export function AiContextDetails({ context, excludedIds, onExcludedChange, showT
       <summary>Contexte utilisé par l’IA</summary>
       <p>Projet : {context.project || 'Sans projet'}</p>
       {context.projectBrief && <p className="ai-context-brief">Consignes du projet : {context.projectBrief}</p>}
+      {context.projectSummary && <details className="ai-context-excerpt">
+        <summary>Résumé du contexte</summary>
+        <pre>{context.projectSummary}</pre>
+      </details>}
+      {!vocabularyOnly && !!context.projectActivity?.length && <fieldset className="ai-context-sources">
+        <legend>Activité récente pour les prochaines demandes</legend>
+        {context.projectActivity.map(({ id, text }) => <label key={id}>
+          <input type="checkbox" checked={!excludedIds.includes(id)} onChange={() => toggle(id)} />
+          {text}
+        </label>)}
+      </fieldset>}
       {!!context.sources?.length ? (
         <fieldset className="ai-context-sources">
           <legend>Documents pour les prochaines demandes</legend>
@@ -41,10 +52,10 @@ export function AiContextDetails({ context, excludedIds, onExcludedChange, showT
           ))}
         </fieldset>
       ) : <p>Aucun document complémentaire pertinent.</p>}
-      {!vocabularyOnly && !!context.relatedTasks?.length && <p>Tâches en cours : {context.relatedTasks.join(' · ')}</p>}
-      {!!(showTaskPlanning && context.relatedTaskPlanning?.length) && <div>
+      {!vocabularyOnly && !!relatedTasks?.length && <p>Tâches en cours : {relatedTasks.join(' · ')}</p>}
+      {!!(showTaskPlanning && relatedTaskPlanning?.length) && <div>
         <p>Tâches voisines en cours : priorités et échéances enregistrées</p>
-        <ul>{context.relatedTaskPlanning.map((task, index) => <li key={index}>{task.title} — priorité {priorityLabel(task.priority).toLowerCase()} ; échéance {task.due_date || 'non fixée'}</li>)}</ul>
+        <ul>{relatedTaskPlanning.map((task, index) => <li key={index}>{task.title} — priorité {priorityLabel(task.priority).toLowerCase()} ; échéance {task.due_date || 'non fixée'}</li>)}</ul>
       </div>}
       {!!vocabulary?.length && <p>Vocabulaire du projet : {vocabulary.join(', ')}</p>}
     </details>

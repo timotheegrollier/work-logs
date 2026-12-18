@@ -158,4 +158,40 @@ test.describe('desktop', () => {
     await expect(rail.getByRole('button', { name: 'Onboarding 2026' })).toBeAttached();
     await removeProjects(page.request, ['Onboarding 2026']);
   });
+
+  // Résumé du contexte : saisie Markdown conservée avec le projet, activité
+  // du seul projet affichée, reprise intacte à la réouverture.
+  test('Résumé du contexte : enregistrer, activité du projet, réouverture intacte', async ({ page, request }) => {
+    const state = await (await request.get('/api/state')).json();
+    const project = (state.projects as { id: string; name: string }[]).find(({ name }) => name === 'Messagerie')!;
+    const task = await (await request.post('/api/tasks', {
+      data: { title: 'Poser le routeur Messagerie', project_id: project.id },
+    })).json() as { id: string };
+    try {
+      await page.goto('/');
+      await expect(page.getByRole('region', { name: 'Journal', exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Gérer les projets' }).click();
+      const popover = page.getByRole('dialog', { name: /^Projets/ });
+      await expect(popover).toBeVisible();
+      await popover.getByRole('button', { name: 'Résumé du contexte de Messagerie' }).click();
+      const dialog = page.getByRole('dialog', { name: /Projet · Messagerie Résumé du contexte/ });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText(/Poser le routeur Messagerie/)).toBeVisible();
+      const summary = '# Consignes\nMessagerie hébergée : ne jamais couper le SMTP en journée.';
+      await dialog.getByLabel('Résumé du contexte').fill(summary);
+      await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+      await expect(dialog).toBeHidden();
+      const saved = await (await request.get('/api/state')).json();
+      expect((saved.projects as { id: string; context_summary?: string | null }[])
+        .find(({ id }) => id === project.id)?.context_summary).toBe(summary);
+
+      await popover.getByRole('button', { name: 'Résumé du contexte de Messagerie' }).click();
+      const reopened = page.getByRole('dialog', { name: /Projet · Messagerie Résumé du contexte/ });
+      await expect(reopened.getByLabel('Résumé du contexte')).toHaveValue(summary);
+      await reopened.getByRole('button', { name: 'Fermer' }).click();
+      await expect(reopened).toBeHidden();
+    } finally {
+      await request.delete(`/api/tasks/${task.id}`);
+    }
+  });
 });

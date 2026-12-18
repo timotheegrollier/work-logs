@@ -618,3 +618,26 @@ test.each([false, true])('applique les cases du suivi au clic si la source est e
     expect(onEntriesChanged).toHaveBeenCalledWith([item.id]);
   }
 });
+
+test('le suivi garde le résumé du bon projet, sans envoyer les notes voisines ni repartir quand seul le résumé change', async () => {
+  const transport = await realTransport();
+  const tracked = { ...entry('Suivie', 'key'), project_id: 'p' };
+  current = stateOf([tracked, { ...entry('Note hors périmètre', 'autre'), project_id: 'p', excerpt: 'Texte non suivi' }]);
+  const project = { id: 'p', name: 'MM', color: '', entries: 2, open_tasks: 0, created_at: '', context_summary: 'Garder Odoo.' };
+  current.projects = [{ ...project, id: 'other', context_summary: 'Consigne privée' }, project];
+  vi.mocked(api.followUp).mockResolvedValue({
+    follow_up: tracked.follow_up ?? null, source_key: 'key',
+    source: { kind: 'entry', id: tracked.id, title: tracked.title, project: 'MM', documents: [] },
+  });
+  const view = render(tree());
+  click('Actualiser Suivie');
+  await advance(100);
+  expect(transport).toHaveBeenCalledOnce();
+  const sent = JSON.parse((transport.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).messages[1].content;
+  expect(sent).toContain('Garder Odoo.');
+  expect(sent).not.toMatch(/Texte non suivi|Note hors périmètre|Consigne privée/);
+  current = { ...current, projects: [{ ...project, context_summary: 'Nouvelle règle.' }] };
+  view.rerender(tree());
+  await advance(10_000);
+  expect(transport).toHaveBeenCalledOnce();
+});

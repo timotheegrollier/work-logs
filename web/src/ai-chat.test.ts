@@ -2540,3 +2540,55 @@ describe('aperçu du flux', () => {
     expect(streamReplyText('prose sans protocole')).toBe('');
   });
 });
+
+describe('résumés de projets dans l’assistant', () => {
+  test('retrouve MM depuis Tous les projets et garde les contraintes du projet nommé pour le prompt agent', async () => {
+    mockState({ projects: [
+      { ...project('mm-id', 'MM'), context_summary: 'Conserver la passerelle Odoo.' },
+      { ...project('other-id', 'Autre'), context_summary: 'Règle confidentielle extérieure.' },
+    ], tasks: [task('acompte', { project_id: 'mm-id', title: 'Créer la facture d’acompte', priority: 'high' })] });
+    const calls = stubAi(json({ reply: 'Voici.' }), json({ reply: 'Voici.' }));
+    await ask({ text: 'Prépare un prompt pour séparer les devis dans le projet MM.' });
+    await ask({ text: 'Comment revoir cette page ?', projectId: 'mm-id' });
+    for (const call of calls) {
+      expect(user(call)).toContain('Conserver la passerelle Odoo.');
+      expect(user(call)).toContain('priorité haute');
+      expect(user(call)).not.toMatch(/mm-id|Règle confidentielle extérieure/);
+    }
+    expect(calls).toHaveLength(2);
+  });
+
+  test('un mot courant ne change pas de projet, une mention précise ou sa relance visent le seul projet nommé', async () => {
+    mockState({ projects: [
+      { ...project('mm', 'MM'), context_summary: 'Contrat historique.' },
+      { ...project('web', 'MM Web'), context_summary: 'Contrat web.' },
+      { ...project('else', 'Autre'), context_summary: 'Projet sans lien.' },
+    ] });
+    const calls = stubAi();
+    await ask({ text: 'Propose une autre solution.', projectId: 'mm' });
+    expect(user(calls[0])).toContain('Contrat historique.');
+    expect(user(calls[0])).not.toContain('Projet sans lien.');
+    const text = 'Modifie la page devis dans le projet MM Web.';
+    await ask({ text });
+    await ask({ text: 'Donne-moi le prompt.', history: [{ role: 'user', text }, { role: 'assistant', text: 'D’accord.' }] });
+    for (const call of calls.slice(1)) {
+      expect(user(call)).toContain('Contrat web.');
+      expect(user(call)).not.toContain('Contrat historique.');
+    }
+  });
+
+  test('les idées de tâches combinent texte manuel, repères locaux et décisions récentes du projet choisi', async () => {
+    mockState({ projects: [
+      { ...project('mm-id', 'MM'), context_summary: 'Odoo reste la référence.' },
+      { ...project('other-id', 'Autre'), context_summary: 'Consigne extérieure' },
+    ], entries: [entry('new', { project_id: 'mm-id', title: 'Réunion', excerpt: 'Décision de séparer les devis.' }),
+      entry('secret', { project_id: 'mm-id', google_document_id: 'g', excerpt: 'Donnée Google privée' })] });
+    saveProjectAiBrief('mm-id', 'Utiliser le vocabulaire métier.');
+    const calls = stubAi(json({ reply: 'Voici.', actions: [] }));
+    await ask({ text: PROJECT_TASK_IDEAS_PROMPT, projectId: 'mm-id' });
+    expect(user(calls[0])).toContain('Odoo reste la référence');
+    expect(user(calls[0])).toContain('Utiliser le vocabulaire métier');
+    expect(user(calls[0])).toContain('Décision de séparer les devis');
+    expect(user(calls[0])).not.toMatch(/Consigne extérieure|Donnée Google privée|mm-id/);
+  });
+});
