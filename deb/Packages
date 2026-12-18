@@ -1,14 +1,14 @@
 Package: worklogs
-Version: 0.113.1
+Version: 0.113.2
 Architecture: amd64
 Maintainer: Timothée Grollier <timotheegrollier@gmail.com>
-Installed-Size: 279056
+Installed-Size: 279058
 Depends: libgtk-3-0, libnss3, libxss1, libxtst6, libatspi2.0-0, libdrm2, libgbm1, libasound2t64 | libasound2, xdg-utils
-Filename: ./WorkLogs-0.113.1-linux-amd64.deb
-Size: 101477432
-MD5sum: eceea4b07b9cc57817fa290c9a838456
-SHA1: 37e543eacf3f9b90252ae398521d0e034a06eede
-SHA256: 8cdc6a4c6f61caa52fff060df11768f790a0011e6bed15c2c92e0f13026a8f17
+Filename: ./WorkLogs-0.113.2-linux-amd64.deb
+Size: 101478160
+MD5sum: 815c7109226c8fce90291d76ef1468ae
+SHA1: 927c61dff05824fb36709416843619af8f738c2f
+SHA256: cf1aa2569cc6812606accce1860add1132ea9df389ee6256a896c0a37589faf8
 Section: default
 Priority: optional
 Homepage: https://github.com/timotheegrollier/work-logs
