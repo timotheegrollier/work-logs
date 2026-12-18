@@ -274,6 +274,8 @@ répondent au besoin exposé dans chaque exemple.
 | Tâches voisines pertinentes | Les tâches du projet liées au sujet sont présentées avant les tâches sans rapport. Pour suggérer des tâches, cinq au plus partent avec priorité et échéance enregistrées, visibles dans le contexte ; aucune disponibilité n'est déduite. |
 | **Gérer les projets → Contexte** | Enregistrer des consignes Markdown, ajouter une note et une tâche. Rouvrir, vérifier le texte intact et l’activité du projet, puis **Copier le tout**. |
 | Résumé renseigné et **Compléter** | Dans **Contexte utilisé par l’IA**, décocher une ligne d’activité puis relancer. Vérifier son absence de la demande et la présence du résumé. |
+| **Importer un .md** dans **Contexte** | Importer un `CLAUDE.md` valide : le champ se remplit puis **Enregistrer** le conserve. Importer un `.pdf` ou un `.md` de plus de 12 000 caractères : refus affiché avec le motif, le champ garde son contenu. |
+| Projet relié à GitHub et demande IA | Demander à l’assistant de regarder dans un fichier nommé du dépôt (ex. `web/src/foo.ts`) : la demande part avec la description, l’arborescence racine, un extrait du README et le contenu de ce fichier. Sans `gh` (PWA), la demande part sans GitHub et sans erreur. Un autre projet relié ne part pas. |
 | Fiche projet avec une contrainte métier | La proposition respecte cette contrainte. |
 | Source décochée puis nouvelle demande | Ni extrait, titre spécifique ni ancienne proposition dérivée n'est réenvoyé par les sources ou leur vocabulaire. |
 | « Plus court » sur une correction | Réduit la longueur sans changer commandes, valeurs ou sens. |

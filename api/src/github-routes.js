@@ -1,5 +1,5 @@
 import { createGithubAccounts } from './github-account.js';
-import { createGithubPullReader, createGithubReader, createGithubRepoReader, createGithubWriter, isGithubError } from './github-links.js';
+import { createGithubFileReader, createGithubOverviewReader, createGithubPullReader, createGithubReader, createGithubRepoReader, createGithubWriter, isGithubError } from './github-links.js';
 import { localOnly } from './shared-routes.js';
 
 const LOCAL_ONLY = { error: 'GitHub : accès réservé à cet ordinateur.', code: 'GITHUB_LOCAL_ONLY' };
@@ -29,6 +29,7 @@ export function registerGithubRoutes(app, {
   db, accounts = createGithubAccounts({ db }),
   read = createGithubReader({ auth: accounts.env }), list = createGithubRepoReader({ auth: accounts.env }),
   pull = createGithubPullReader({ auth: accounts.env }), writer = createGithubWriter({ auth: accounts.env }),
+  overview = createGithubOverviewReader({ auth: accounts.env }), file = createGithubFileReader({ auth: accounts.env }),
 } = {}) {
   // Même frontière locale que les fichiers d’équipe. L’authentification reste dans gh.
   const local = (req, res, next) => localOnly(req, res, next, LOCAL_ONLY);
@@ -68,6 +69,11 @@ export function registerGithubRoutes(app, {
     return repo;
   }
 
+  // Avant la route :section : « overview » et « file » ne sont pas des rubriques.
+  app.get('/api/projects/:id/github/overview', local, (req, res) => answer(req, res,
+    (signal) => overview(linkedRepo(req.params.id), { signal })));
+  app.get('/api/projects/:id/github/file', local, (req, res) => answer(req, res,
+    (signal) => file(linkedRepo(req.params.id), req.query.path, { signal })));
   app.get('/api/projects/:id/github/:section', local, (req, res) => answer(req, res,
     (signal) => list(linkedRepo(req.params.id), req.params.section, { signal })));
   app.get('/api/projects/:id/github/pulls/:number', local, (req, res) => answer(req, res,

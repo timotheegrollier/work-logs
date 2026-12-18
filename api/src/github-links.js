@@ -191,6 +191,72 @@ export function createGithubReader({ execFile = execute, auth = async () => ({})
   };
 }
 
+const MAX_OVERVIEW_README = 16_000;
+const MAX_TREE_LISTED = 60;
+const invalidPath = () => error(400, 'GITHUB_INVALID_PATH', 'GitHub : saisis un chemin de fichier du dépôt (ex. src/app.js).');
+
+function repoFilePath(value) {
+  if (typeof value !== 'string') throw invalidPath();
+  const path = value.trim().replace(/^\.\//, '');
+  if (!path || path.length > 512 || path.startsWith('/') || /[\u0000-\u001f\u007f?#\\]/.test(path)
+    || path.split('/').some((segment) => !segment || segment === '.' || segment === '..')) throw invalidPath();
+  return path;
+}
+
+/**
+ * Aperçu borné d’un dépôt relié pour le contexte IA : description, arborescence
+ * racine (noms seuls) et extrait du README. Aucun contenu de fichier du code.
+ */
+export function createGithubOverviewReader({ execFile = execute, auth = async () => ({}) } = {}) {
+  return async (repo, { signal } = {}) => {
+    const name = normalizeGithubRepo(repo);
+    if (!name) throw error(400, 'GITHUB_INVALID_REPO', GITHUB_REPO_MESSAGE);
+    const requestSignal = requestSignalFor(signal);
+    const base = `/repos/${name}`;
+    const env = await auth();
+    const get = (endpoint) => ghGet(execFile, endpoint, requestSignal, env);
+    const metadata = await get(base);
+    const ref = typeof metadata.default_branch === 'string' && metadata.default_branch ? metadata.default_branch : null;
+    const query = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+    const files = await get(`${base}/contents${query}`);
+    let readme = null;
+    try {
+      const content = await get(`${base}/readme${query}`);
+      readme = clip(fileText(content), MAX_OVERVIEW_README);
+    } catch (cause) {
+      if (!['GITHUB_NOT_FOUND', 'GITHUB_UNREADABLE', 'GITHUB_TOO_LARGE'].includes(cause.code)) throw cause;
+    }
+    const tree = Array.isArray(files)
+      ? files.filter((item) => item && typeof item.name === 'string' && ['file', 'dir', 'symlink', 'submodule'].includes(item.type))
+        .slice(0, MAX_TREE_LISTED).map(({ name: entryName, type }) => ({ name: clip(entryName, 120), type }))
+      : [];
+    return {
+      repo: name,
+      private: metadata.private === true,
+      description: clip(String(metadata.description ?? ''), 500) || null,
+      defaultBranch: ref,
+      readme,
+      tree,
+    };
+  };
+}
+
+/** Un fichier texte du dépôt relié, lu sur sa branche par défaut, borné à un extrait. */
+export function createGithubFileReader({ execFile = execute, auth = async () => ({}) } = {}) {
+  return async (repo, path, { signal } = {}) => {
+    const name = normalizeGithubRepo(repo);
+    if (!name) throw error(400, 'GITHUB_INVALID_REPO', GITHUB_REPO_MESSAGE);
+    const clean = repoFilePath(path);
+    const requestSignal = requestSignalFor(signal);
+    const env = await auth();
+    const get = (endpoint) => ghGet(execFile, endpoint, requestSignal, env);
+    const metadata = await get(`/repos/${name}`);
+    const ref = typeof metadata.default_branch === 'string' && metadata.default_branch ? metadata.default_branch : null;
+    const content = await get(`/repos/${name}/contents/${encodePath(clean)}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`);
+    return { path: typeof content.path === 'string' && content.path ? content.path : clean, text: clip(fileText(content), MAX_EXCERPT) };
+  };
+}
+
 /** Rubriques d’un dépôt relié à un projet : 30 éléments au plus, en lecture seule. */
 const LIST_SIZE = 30;
 const LABELS_SIZE = 12;

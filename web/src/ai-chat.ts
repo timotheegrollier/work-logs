@@ -5,7 +5,7 @@ import { EditorState } from '@tiptap/pm/state';
 // @ts-expect-error — même instantané de contenu que la fusion d’entrées, côté serveur et PWA.
 import { entryMergeSourceKey } from '../../api/src/entry-merge.js';
 import { activityLines, projectSummary } from './project-context';
-import { contextWords, readProjectAiBrief, relevantProjectSummary } from './ai-context';
+import { contextWords, githubOverviewFor, readProjectAiBrief, relevantProjectSummary } from './ai-context';
 import { readAiUsage, readDailyLimit } from './ai-budget';
 import { chatAttachmentBytes, MAX_CHAT_ATTACHMENT_BYTES, MAX_CHAT_ATTACHMENT_TEXT, MAX_CHAT_ATTACHMENTS, prepareChatImage, type ChatAttachment } from './ai-chat-attachments';
 import { applyChatSharedProcedure, prepareChatSharedProcedure, readChatShare, readChatSharedExcerpt, searchChatShare, type ChatShare, type ChatSharedProposal } from './ai-chat-shared';
@@ -1486,23 +1486,54 @@ function namedProjects(projects: Project[], text: string): Set<string> {
   return named;
 }
 
-function chatProjectContext(context: ChatContext, state: AppState, targets: Set<string>, words: Set<string>): string {
+/** Chemins de fichiers nommés dans la demande (« regarde dans web/src/foo.ts »). */
+function mentionedRepoPaths(text: string): string[] {
+  const found = new Set<string>();
+  for (const match of text.matchAll(/(?:^|[\s«"'(=:])((?:[\p{L}\p{N}._-]+\/)+[\p{L}\p{N}._-]+\.[\p{L}]{1,10})/gu)) {
+    const path = match[1].replace(/[.,;:]+$/, '');
+    if (path.length > 512 || path.split('/').some((segment) => !segment || segment === '..')) continue;
+    found.add(path);
+    if (found.size >= 2) break;
+  }
+  return [...found];
+}
+
+async function chatProjectContext(context: ChatContext, state: AppState, targets: Set<string>, words: Set<string>, requestText: string): Promise<string> {
   // Le résumé manuel est facultatif : l’activité des projets visés part même
   // sans lui, recalculée à chaque demande depuis les tâches et notes créées.
+  // Le dépôt GitHub relié (aperçu et fichiers nommés) part aussi, lu par gh.
   const projects = context.projects.filter((project) => targets.has(project.id));
   if (!projects.length) return '';
-  const limit = Math.min(4000, Math.floor(6000 / projects.length));
+  const limit = Math.min(12_000, Math.floor(24_000 / projects.length));
   const skip = new Set(context.documents.map(({ id }) => id));
-  const summaries = projects.map((project) => ({
-    projet: truncate(project.name, 80),
-    code: context.scope ? undefined : projectCode(project.id, context.projects),
-    ...(project.context_summary && { résumé: relevantProjectSummary(project, words, limit) }),
-    // Une consultation ciblée reste limitée à la note ou aux tâches demandées.
-    activité: context.scope ? undefined : activityLines(state, project.id, skip)
-      .slice(0, Math.ceil(12 / projects.length)).map(({ text }) => text),
-  })).filter((summary) => summary.résumé || summary.activité?.length);
-  if (!summaries.length) return '';
-  return 'Résumé du contexte des projets concernés (données JSON) :\n' + JSON.stringify(summaries);
+  const paths = projects.some((project) => project.github_repo) ? mentionedRepoPaths(requestText) : [];
+  const summaries = await Promise.all(projects.map(async (project) => {
+    const github = !context.scope && project.github_repo ? await githubOverviewFor(project) : undefined;
+    const files = github && paths.length ? (await Promise.all(paths.map(async (path) => {
+      try {
+        const file = await api.githubFile(project.id, path);
+        return { chemin: file.path, extrait: file.text };
+      } catch { return undefined; }
+    }))).filter((file) => file !== undefined) : undefined;
+    return {
+      projet: truncate(project.name, 80),
+      code: context.scope ? undefined : projectCode(project.id, context.projects),
+      ...(project.context_summary && { résumé: relevantProjectSummary(project, words, limit) }),
+      // Une consultation ciblée reste limitée à la note ou aux tâches demandées.
+      activité: context.scope ? undefined : activityLines(state, project.id, skip)
+        .slice(0, Math.ceil(12 / projects.length)).map(({ text }) => text),
+      ...(github && {
+        dépôt: github.repo,
+        ...(github.description && { description_dépôt: truncate(github.description, 300) }),
+        ...(github.tree?.length && { arborescence_racine: github.tree.map((entry) => entry.type === 'dir' ? `${entry.name}/` : entry.name) }),
+        ...(github.readme && { readme: github.readme }),
+        ...(files?.length && { fichiers: files }),
+      }),
+    };
+  }));
+  const kept = summaries.filter((summary) => summary.résumé || summary.activité?.length || summary.dépôt);
+  if (!kept.length) return '';
+  return 'Contexte des projets concernés — résumé, activité et dépôt GitHub relié (données JSON) :\n' + JSON.stringify(kept);
 }
 
 const MAX_PROJECT_TASK_IDEAS = 4;
@@ -1526,17 +1557,23 @@ async function askProjectTaskIdeas(settings: AiSettings, input: ChatInput, state
     .filter(({ project_id }) => project_id && projectIds.has(project_id)).slice(-24);
   const empty = { notice: '', tasks: [], documents: [], proposals: [] };
   if (!projects.length) return { ...empty, reply: 'Aucun projet à examiner. Choisis un projet du journal ou crée-en un.', usedAi: false };
-  const budget = Math.floor(6000 / projects.length);
-  const data = projects.map((project, index) => {
+  const budget = Math.floor(24_000 / projects.length);
+  const data = await Promise.all(projects.map(async (project, index) => {
     const { id, name } = project;
     // Même sans texte saisi, l’activité récente créée depuis fait partie des repères.
     const lines = activityLines(state, id).slice(0, projects.length === 1 ? 12 : 4).map(({ text }) => text);
+    const github = await githubOverviewFor(project);
     return {
       code: `P${index + 1}`,
       projet: truncate(name, 80),
       repères: truncate(readProjectAiBrief(id), 500) || undefined,
-      résumé: projectSummary(project, Math.min(4000, budget)) || undefined,
+      résumé: projectSummary(project, Math.min(12_000, budget)) || undefined,
       activité: lines.length ? lines : undefined,
+      ...(github && {
+        dépôt: github.repo,
+        ...(github.readme && { readme: github.readme }),
+        ...(github.tree?.length && { arborescence_racine: github.tree.map((entry) => entry.type === 'dir' ? `${entry.name}/` : entry.name) }),
+      }),
       tâches: state.tasks.filter(({ project_id, entry_id }) => project_id === id && !archived.has(entry_id))
         .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || b.updated_at.localeCompare(a.updated_at))
         .slice(0, 6).map(({ title, status }) => ({ titre: truncate(title, 100), statut: STATUS_LABELS[status] })),
@@ -1544,7 +1581,7 @@ async function askProjectTaskIdeas(settings: AiSettings, input: ChatInput, state
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 3).map(({ title }) => truncate(title, 100)),
       déjà_proposées: earlier.filter(({ project_id }) => project_id === id).map(({ title }) => truncate(title, 100)),
     };
-  });
+  }));
   input.onProgress?.('Je cherche de nouvelles tâches pour tes projets…');
   const raw = await postChatCompletions(settings, 'les propositions de tâches', PROJECT_TASK_IDEAS_RULES,
     JSON.stringify(data), 1536, CHAT_TIMEOUT_MS, {
@@ -1719,7 +1756,7 @@ export async function askAssistant(settings: AiSettings, input: ChatInput): Prom
   const targets = focused
     ? new Set([focusNote?.project_id, ...(focusedTasks ?? []).map(({ project_id }) => project_id)].filter((id): id is string => !!id))
     : named.size ? named : new Set([shownProject || openedEntry?.project_id || '']);
-  context.projectContext = chatProjectContext(context, state, targets, words);
+  context.projectContext = await chatProjectContext(context, state, targets, words, input.text);
   let searchedLocal = false;
   let listedShare = false;
   const sharedTerms = new Set<string>();

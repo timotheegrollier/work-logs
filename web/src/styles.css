@@ -1251,6 +1251,14 @@ button:disabled {
   border-top: 1px solid var(--line-soft);
   padding: 12px 14px max(12px, env(safe-area-inset-bottom, 0px));
 }
+.project-context-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .project-list .project-delete {
   flex: none;
   display: inline-grid;

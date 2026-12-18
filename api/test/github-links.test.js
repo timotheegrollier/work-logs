@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGithubPullReader, createGithubReader, createGithubRepoReader } from '../src/github-links.js';
+import { createGithubFileReader, createGithubOverviewReader, createGithubPullReader, createGithubReader, createGithubRepoReader } from '../src/github-links.js';
 import { normalizeGithubRepo } from '../src/github-repo.js';
 
 const address = 'https://github.com/Murgat-Ingenierie/deployer';
@@ -279,4 +279,69 @@ test('une rubrique inconnue ou un dépôt invalide est refusé avant gh', async 
 test('les erreurs GitHub de la lecture par dépôt gardent leur code sans fuite de jeton', async () => {
   const { list } = listFixture([Object.assign(new Error('secret'), { stderr: 'HTTP 404 ghp_secret' })]);
   await assert.rejects(list('a/b', 'pulls'), (failure) => failure.code === 'GITHUB_NOT_FOUND' && !failure.message.includes('ghp_secret'));
+});
+
+function overviewFixture(responses) {
+  const calls = [];
+  const execFile = async (file, args) => {
+    assert.equal(file, 'gh');
+    calls.push(args[5]);
+    const response = responses[calls.length - 1];
+    if (response instanceof Error) throw response;
+    assert.notEqual(response, undefined, `appel inattendu ${args[5]}`);
+    return { stdout: JSON.stringify(response) };
+  };
+  return { calls, execFile };
+}
+
+test('l’aperçu d’un dépôt relié donne description, arborescence bornée et extrait de README', async () => {
+  const files = [...Array.from({ length: 80 }, (_, index) => ({ name: `f${index}.js`, type: 'file' })), { name: 'src', type: 'dir' }];
+  const { calls, execFile } = overviewFixture([metadata, files, textFile('# Déploiement\n' + 'x'.repeat(20_000))]);
+  const overview = createGithubOverviewReader({ execFile });
+  const result = await overview('Murgat-Ingenierie/deployer');
+  assert.equal(result.repo, 'Murgat-Ingenierie/deployer');
+  assert.equal(result.private, true);
+  assert.equal(result.description, 'Déploiement des postes');
+  assert.equal(result.defaultBranch, 'main');
+  assert.match(result.readme, /# Déploiement/);
+  assert.ok(result.readme.length <= 16_000);
+  assert.equal(result.tree.length, 60);
+  assert.deepEqual(calls, [
+    '/repos/Murgat-Ingenierie/deployer',
+    '/repos/Murgat-Ingenierie/deployer/contents?ref=main',
+    '/repos/Murgat-Ingenierie/deployer/readme?ref=main',
+  ]);
+});
+
+test('l’aperçu tolère un README absent mais refuse un dépôt invalide avant gh', async () => {
+  const { calls, execFile } = overviewFixture([{ ...metadata, private: false, description: null }, [], missing()]);
+  const overview = createGithubOverviewReader({ execFile });
+  const result = await overview('a/b');
+  assert.equal(result.readme, null);
+  assert.equal(result.description, null);
+  assert.deepEqual(result.tree, []);
+  await assert.rejects(overview('pas un dépôt'), { code: 'GITHUB_INVALID_REPO', status: 400 });
+  assert.equal(calls.length, 3);
+});
+
+test('la lecture d’un fichier du dépôt relié suit sa branche par défaut et borne l’extrait', async () => {
+  const { calls, execFile } = overviewFixture([metadata, textFile('const x = 1;\n' + 'y'.repeat(20000), 'src/app.js')]);
+  const file = createGithubFileReader({ execFile });
+  const result = await file('Murgat-Ingenierie/deployer', 'src/app.js');
+  assert.equal(result.path, 'src/app.js');
+  assert.match(result.text, /const x = 1;/);
+  assert.ok(result.text.length <= 16_000);
+  assert.deepEqual(calls, [
+    '/repos/Murgat-Ingenierie/deployer',
+    '/repos/Murgat-Ingenierie/deployer/contents/src/app.js?ref=main',
+  ]);
+});
+
+test('la lecture d’un fichier refuse les chemins hors du dépôt avant gh', async () => {
+  const { calls, execFile } = overviewFixture([]);
+  const file = createGithubFileReader({ execFile });
+  for (const path of ['', '  ', '/etc/passwd', '../secret.js', 'src/../../secret.js', 'src\\app.js', 'src//app.js', undefined]) {
+    await assert.rejects(file('a/b', path), { code: 'GITHUB_INVALID_PATH', status: 400 });
+  }
+  assert.deepEqual(calls, []);
 });

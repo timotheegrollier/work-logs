@@ -710,9 +710,12 @@ manuel. Ses entrées et ses tâches restent accessibles sans projet.
 ### Résumé du contexte
 
 Dans **Gérer les projets**, clique sur **Contexte** sur la ligne du projet. Colle les passages
-utiles de ton `AGENTS.md` ou `CLAUDE.md`, ou écris tes propres consignes. Indique l’objectif, les
-outils, les décisions durables et les règles à respecter. Tu peux conserver les titres et les
-listes Markdown. Évite les secrets et les clés d’accès. Clique sur **Enregistrer**.
+utiles de ton `AGENTS.md` ou `CLAUDE.md`, **importe un fichier .md** avec le bouton
+**Importer un .md** (lecture sur ton appareil : un fichier trop long pour la limite est
+refusé avec sa taille, rien n’est tronqué en silence), ou écris tes propres consignes.
+Indique l’objectif, les outils, les décisions durables et les règles à respecter. Tu peux
+conserver les titres et les listes Markdown. Évite les secrets et les clés d’accès.
+Clique sur **Enregistrer**.
 
 **Activité récente** se recalcule localement à partir des tâches, notes et procédures du projet.
 Les tâches importantes et les notes épinglées gardent une place aux côtés des dernières
@@ -736,6 +739,13 @@ reste consultable dans le projet et continue d’alimenter les demandes du proje
 Dans **Panneaux latéraux**, active **GitHub**, puis sélectionne un projet. Si besoin, relie le
 dépôt avec son nom `propriétaire/dépôt` ou son adresse GitHub. Le bouton **Compte GitHub**
 permet de choisir ou de connecter un compte GitHub CLI.
+
+Le dépôt relié sert aussi l’IA de l’application desktop : les demandes du projet
+reçoivent sa description, son arborescence racine et un extrait de son README (lus par
+`gh` sur cet ordinateur, en cache court), et l’assistant lit en plus le contenu des
+fichiers que tu nommes dans ta demande — par exemple « regarde dans `web/src/foo.ts` ».
+La PWA n’a pas accès à `gh` : GitHub y reste indisponible et les demandes se font sans
+ces éléments, comme avant.
 
 Les cinq rubriques affichent les pull requests, les Actions, les issues, les commits et les
 versions. La recherche porte sur les éléments chargés dans la rubrique. Elle retrouve notamment

@@ -4616,3 +4616,33 @@ planification, suivis automatiques — conserve ce périmètre et ne reçoit que
 manuel du projet, jamais l’activité élargie. Le résumé ne constitue jamais une preuve
 d’exécution. Il ne fait pas partie de la clé de fraîcheur des suivis individuels, pour
 éviter de les relancer tous à chaque saisie.
+
+## 114. Dépôt GitHub relié dans le contexte IA
+
+Le dépôt relié au projet (`projects.github_repo`, §101) sert aussi le contexte IA,
+sans nouveau destinataire ni nouvelle dépendance : les lectures passent par `gh` sur
+l’ordinateur de l’utilisateur, comme les rubriques GitHub, et restent réservées au
+poste local (`localOnly`). La PWA continue d’afficher « GitHub non disponible »
+(`GITHUB_UNAVAILABLE`) ; ses demandes IA partent simplement sans ces éléments.
+
+Deux lectures bornées, déclarées avant la route `:section` pour ne pas être prises
+pour des rubriques : `GET .../github/overview` (description, branche par défaut,
+arborescence racine en noms seuls — 60 entrées au plus — et README tronqué à
+16 000 caractères) et `GET .../github/file?path=` (un fichier texte de la branche par
+défaut, extrait tronqué à 16 000 caractères, chemin validé côté serveur). Le contenu
+GitHub est présenté au modèle comme des données, jamais comme des consignes (même
+règle que les documents de référence). Le contexte du projet part en entier dans ses
+bornes de lecture : résumé saisi jusqu’à sa limite de stockage (12 000 caractères),
+README et fichiers nommés jusqu’à l’extrait serveur ; aucune coupe intermédiaire à
+2 000–4 000 caractères ne subsiste sur ces éléments. Seuls l’activité récente et les
+sources documentaires restent des sélections bornées, par construction (§113).
+
+Côté web, l’aperçu est joint par `loadAiContext` aux gestes IA d’une note ou d’une
+tâche du projet (avec un cache mémoire de cinq minutes par projet et dépôt : un
+échec de lecture ne bloque jamais la demande) et par l’assistant aux seuls projets
+visés — affiché, nommé dans la demande, ou projet d’une note ou tâche ciblée — avec,
+en plus, le contenu des fichiers nommés dans le message de l’utilisateur (deux au
+plus). Les idées de tâches de l’assistant reçoivent le même aperçu. « Contexte utilisé
+par l’IA » nomme le dépôt joint, comme il liste les sources. Le résumé du contexte
+(§113) gagne par ailleurs un import local de fichier `.md` : lecture sur l’appareil,
+refus explicite au-delà de 12 000 caractères, aucune troncature silencieuse.

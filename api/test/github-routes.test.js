@@ -109,6 +109,42 @@ test('les rubriques GitHub d’un projet relié sont servies sans cache', async 
   }
 });
 
+test('l’aperçu et le fichier d’un dépôt relié passent avant la route des rubriques', async () => {
+  const api = await startApi();
+  const calls = [];
+  const app = express();
+  registerGithubRoutes(app, {
+    db: api.db,
+    overview: async (repo) => { calls.push(['overview', repo]); return { repo, readme: 'Consignes', tree: [] }; },
+    file: async (repo, path) => { calls.push(['file', repo, path]); return { path, text: 'code' }; },
+    list: async () => { throw new Error('la rubrique ne doit pas recevoir overview ni file'); },
+  });
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const project = await api.post('/api/projects', { name: 'Déploiement', github_repo: 'a/b' });
+    const id = project.body.id;
+    const overview = await fetch(`${base}/api/projects/${id}/github/overview`);
+    assert.equal(overview.status, 200);
+    assert.equal(overview.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await overview.json(), { repo: 'a/b', readme: 'Consignes', tree: [] });
+
+    const file = await fetch(`${base}/api/projects/${id}/github/file?path=${encodeURIComponent('src/app.js')}`);
+    assert.equal(file.status, 200);
+    assert.deepEqual(await file.json(), { path: 'src/app.js', text: 'code' });
+    assert.deepEqual(calls, [['overview', 'a/b'], ['file', 'a/b', 'src/app.js']]);
+
+    const unlinked = await api.post('/api/projects', { name: 'Sans dépôt' });
+    const refused = await fetch(`${base}/api/projects/${unlinked.body.id}/github/overview`);
+    assert.equal(refused.status, 409);
+    assert.equal((await refused.json()).code, 'GITHUB_NOT_LINKED');
+  } finally {
+    await new Promise((resolve) => { server.close(resolve); server.closeIdleConnections(); });
+    await api.close();
+  }
+});
+
 test('la vraie lecture par rubrique refuse une rubrique inconnue avec un message français', async () => {
   const api = await startApi();
   const app = express();

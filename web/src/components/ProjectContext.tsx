@@ -10,6 +10,7 @@ export function ProjectContext({ project, onChanged, onClose }: {
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [initial] = useState(project.context_summary ?? '');
   const [text, setText] = useState(initial);
   const [activity, setActivity] = useState<string | null>(null);
@@ -73,6 +74,28 @@ export function ProjectContext({ project, onChanged, onClose }: {
     }
   };
 
+  // Lecture locale uniquement : le fichier ne transite pas, seul le texte
+  // importé (vérifié contre la limite) remplace le contenu du champ.
+  const importFile = async (file: File | undefined) => {
+    if (!file) return;
+    setError('');
+    if (!/\.(md|markdown|txt)$/i.test(file.name)) {
+      setError('Choisis un fichier .md (AGENTS.md, CLAUDE.md…) à importer dans le résumé.');
+      return;
+    }
+    try {
+      const imported = await file.text();
+      if (imported.trim().length > MAX_PROJECT_CONTEXT) {
+        setError(`Ce fichier fait ${imported.trim().length} caractères : raccourcis-le avant de l’importer (12 000 maximum).`);
+        return;
+      }
+      setText(imported);
+      setCopied(false);
+    } catch {
+      setError('Lecture du fichier impossible. Réessaie ou colle son contenu à la place.');
+    }
+  };
+
   const copy = async () => {
     setError('');
     setCopied(false);
@@ -99,7 +122,7 @@ export function ProjectContext({ project, onChanged, onClose }: {
       </div>
       <div className="settings-content">
         <label id="project-context-label" htmlFor="project-summary">Résumé du contexte</label>
-        <p id="project-context-help">Décris les objectifs, les contraintes ou les conventions du projet. Tu peux coller du Markdown depuis AGENTS.md ou CLAUDE.md.</p>
+        <p id="project-context-help">Décris les objectifs, les contraintes ou les conventions du projet. Tu peux coller du Markdown depuis AGENTS.md ou CLAUDE.md, ou importer un fichier .md avec le bouton ci-dessous.</p>
         <textarea
           id="project-summary"
           aria-describedby="project-context-help project-context-length"
@@ -121,6 +144,16 @@ export function ProjectContext({ project, onChanged, onClose }: {
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="project-context-actions">
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".md,.markdown,.txt"
+          aria-label="Importer un fichier .md dans le résumé"
+          className="project-context-file"
+          disabled={busy}
+          onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; void importFile(file); }}
+        />
+        <button type="button" className="ghost" onClick={() => fileInput.current?.click()} disabled={busy}>Importer un .md</button>
         <button type="button" className="ghost" onClick={copy} disabled={loadError || activity === null || (!summary && !activity)}>
           {copied ? 'Copié !' : 'Copier le tout'}
         </button>

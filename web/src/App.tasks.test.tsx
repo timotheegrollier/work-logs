@@ -1364,6 +1364,35 @@ describe('projets', () => {
     expect(row(api.db, 'SELECT context_summary FROM projects').context_summary).toBeNull();
   });
 
+  test('le résumé du contexte s’importe depuis un fichier .md, avec refus des trop longs et des autres formats', async () => {
+    seedData(api.db, { projects: [{ id: 'p', name: 'MM' }] });
+    render(<App />);
+    const projects = await openProjects();
+    fireEvent.click(projects.getByRole('button', { name: 'Résumé du contexte de MM' }));
+    const modal = screen.getByRole('dialog', { name: /MM Résumé du contexte/ });
+    const field = within(modal).getByLabelText('Résumé du contexte');
+    const input = within(modal).getByLabelText('Importer un fichier .md dans le résumé') as HTMLInputElement;
+    const importer = async (name: string, content: string) => {
+      const file = new File([content], name, { type: 'text/markdown' });
+      Object.defineProperty(input, 'files', { value: [file], configurable: true });
+      fireEvent.change(input);
+    };
+
+    await importer('notes.pdf', 'PDF');
+    expect(await within(modal).findByRole('alert')).toHaveTextContent(/fichier \.md/);
+    expect(field).toHaveValue('');
+
+    await importer('AGENTS.md', 'x'.repeat(12_001));
+    expect(await within(modal).findByRole('alert')).toHaveTextContent(/12 000 maximum/);
+    expect(field).toHaveValue('');
+
+    await importer('CLAUDE.md', '# Consignes\nRelire la33.');
+    await waitFor(() => expect(field).toHaveValue('# Consignes\nRelire la33.'));
+    fireEvent.click(within(modal).getByRole('button', { name: 'Enregistrer' }));
+    await waitFor(() => expect(screen.queryByLabelText('Résumé du contexte')).not.toBeInTheDocument());
+    expect(row(api.db, 'SELECT context_summary FROM projects WHERE id=?', 'p').context_summary).toBe('# Consignes\nRelire la33.');
+  });
+
   test('renomme un projet', async () => {
     const user = userEvent.setup();
     seedData(api.db, { projects: [{ id: 'pr_a', name: 'Avant' }] });

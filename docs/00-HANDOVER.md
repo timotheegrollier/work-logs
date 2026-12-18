@@ -1,5 +1,26 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Dépôt GitHub relié et contexte au complet dans l’IA — 2026-12-18, v0.113.0
+
+- **GitHub dans le contexte IA (§114).** Pour un projet relié à un dépôt, l’application
+  desktop joint aux demandes du projet — gestes d’une note ou d’une tâche, assistant sur
+  le projet affiché ou nommé, idées de tâches — la description, l’arborescence racine et
+  le README du dépôt, lus par `gh` sur le poste (`GET .../github/overview`, cache court,
+  échec jamais bloquant). L’assistant lit en plus les fichiers nommés dans la demande
+  (`GET .../github/file?path=`, deux au plus). La PWA reste sans GitHub, comme avant.
+- **Contexte au complet.** Le résumé saisi part en entier jusqu’à sa limite de stockage
+  (12 000 caractères), README et fichiers nommés jusqu’à l’extrait serveur (16 000) :
+  les coupes intermédiaires à 2 000–4 000 caractères ont disparu. L’activité récente et
+  les sources documentaires restent des sélections bornées, par construction (§113).
+- **Importer un .md** dans Gérer les projets → Contexte : lecture locale du fichier,
+  refus explicite s’il dépasse 12 000 caractères ou n’est pas un `.md`, rien n’est
+  tronqué en silence.
+- `./scripts/check.sh` vert avec **2 545 tests** dont un échec attendu (415 API ·
+  1 786 front · 52 desktop · 61 scripts · 45 Worker · 11 relais · 153 navigateur ·
+  22 Electron). Tests : `github-links` et `github-routes` (aperçu, fichier, chemins
+  refusés, ordre des routes), `ai-context` et `ai-chat` (aperçu joint, fichier nommé,
+  échec non bloquant), `App.tasks` (import .md valide, trop long et mauvais format).
+
 ## Activité récente toujours jointe au contexte IA — 2026-12-18, v0.112.1
 
 - Le résumé manuel n’est plus la condition de l’activité : les demandes IA du projet

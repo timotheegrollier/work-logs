@@ -2594,6 +2594,29 @@ describe('résumés de projets dans l’assistant', () => {
     expect(user(calls[1])).not.toMatch(/Règle confidentielle extérieure/);
   });
 
+  test('le dépôt relié et un fichier nommé fournissent README et code au prompt', async () => {
+    mockState({ projects: [
+      { ...project('mm-id', 'MM'), github_repo: 'Murgat-Ingenierie/deployer' },
+      { ...project('other-id', 'Autre'), github_repo: 'Autre/depot' },
+    ], tasks: [task('acompte', { project_id: 'mm-id', title: 'Créer la facture d’acompte' })] });
+    vi.spyOn(api, 'githubOverview').mockResolvedValue({
+      repo: 'Murgat-Ingenierie/deployer', private: true, description: 'Déploiement des postes',
+      defaultBranch: 'main', readme: 'Déploiement Ansible des postes.', tree: [{ name: 'src', type: 'dir' }],
+    });
+    const file = vi.spyOn(api, 'githubFile').mockResolvedValue({ path: 'src/app.js', text: 'const reponse = 42;' });
+    const calls = stubAi(json({ reply: 'Vu.' }), json({ reply: 'Voici.', actions: [] }));
+    await ask({ text: 'Regarde dans src/app.js pourquoi le déploiement casse, projet MM.', projectId: 'mm-id' });
+    expect(user(calls[0])).toContain('Murgat-Ingenierie/deployer');
+    expect(user(calls[0])).toContain('Déploiement Ansible des postes.');
+    expect(user(calls[0])).toContain('src/');
+    expect(user(calls[0])).toContain('const reponse = 42;');
+    expect(file).toHaveBeenCalledWith('mm-id', 'src/app.js');
+    expect(user(calls[0])).not.toContain('Autre/depot');
+    await ask({ text: PROJECT_TASK_IDEAS_PROMPT, projectId: 'mm-id' });
+    expect(user(calls[1])).toContain('Murgat-Ingenierie/deployer');
+    expect(user(calls[1])).toContain('Déploiement Ansible des postes.');
+  });
+
   test('les idées de tâches combinent texte manuel, repères locaux et décisions récentes du projet choisi', async () => {
     mockState({ projects: [
       { ...project('mm-id', 'MM'), context_summary: 'Odoo reste la référence.' },

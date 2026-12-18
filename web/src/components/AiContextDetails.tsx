@@ -26,6 +26,7 @@ export function AiContextDetails({ context, excludedIds, onExcludedChange, showT
         <summary>Résumé du contexte</summary>
         <pre>{context.projectSummary}</pre>
       </details>}
+      {context.github && <p>Dépôt GitHub : {context.github.repo}{context.github.tree?.length ? ` — ${context.github.tree.map((entry) => entry.type === 'dir' ? `${entry.name}/` : entry.name).join(', ').slice(0, 240)}` : ''}</p>}
       {!vocabularyOnly && !!context.projectActivity?.length && <fieldset className="ai-context-sources">
         <legend>Activité récente pour les prochaines demandes</legend>
         {context.projectActivity.map(({ id, text }) => <label key={id}>

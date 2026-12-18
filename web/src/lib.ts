@@ -124,6 +124,22 @@ export interface GithubList {
   items: GithubItem[];
 }
 
+/** Aperçu borné du dépôt relié, joint au contexte IA (lu par `gh` sur l’ordinateur). */
+export interface GithubOverview {
+  repo: string;
+  private?: boolean;
+  description: string | null;
+  defaultBranch: string | null;
+  readme: string | null;
+  tree: { name: string; type: string }[];
+}
+
+/** Un fichier texte du dépôt relié, lu à la demande pour l’assistant. */
+export interface GithubFile {
+  path: string;
+  text: string;
+}
+
 /** Comptes connectés à GitHub CLI sur ce poste ; `chosen` est celui de WorkLogs (null : le compte actif de gh). */
 export interface GithubAccounts {
   accounts: { login: string; active: boolean; ok: boolean }[];
@@ -732,6 +748,10 @@ export const remoteApi = {
     send<{ merged: true; sha: string }>('PUT', `/api/projects/${enc(projectId)}/github/pulls/${number}/merge`, { repo, method, sha }),
   githubPostComment: (projectId: string, repo: string, number: number, body: string) =>
     send<{ url: string | null }>('POST', `/api/projects/${enc(projectId)}/github/issues/${number}/comments`, { repo, body }),
+  githubOverview: (projectId: string, signal?: AbortSignal) =>
+    req<GithubOverview>(`/api/projects/${enc(projectId)}/github/overview`, { signal }),
+  githubFile: (projectId: string, path: string, signal?: AbortSignal) =>
+    req<GithubFile>(`/api/projects/${enc(projectId)}/github/file?path=${enc(path)}`, { signal }),
   githubAccounts: () => req<GithubAccounts>('/api/github/accounts'),
   chooseGithubAccount: (login: string | null) => send<GithubAccounts>('PUT', '/api/github/account', { login }),
   startGithubLogin: () => send<GithubLogin>('POST', '/api/github/login'),

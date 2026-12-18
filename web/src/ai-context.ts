@@ -154,13 +154,31 @@ function relevantExcerpt(text: string, keywords: Set<string>, limit = MAX_SOURCE
 
 /** Le début fixe les objectifs. Dans un long AGENTS.md, retrouver aussi les
  * passages qui concernent la demande, même s'ils figurent tout à la fin. */
-export function relevantProjectSummary(project: Pick<Project, 'context_summary'>, keywords: Set<string>, limit = 4000): string {
+export function relevantProjectSummary(project: Pick<Project, 'context_summary'>, keywords: Set<string>, limit = 12_000): string {
   const full = project.context_summary?.trim();
   if (!full || full.length <= limit || !keywords.size) return projectSummary(project, limit);
   const start = Math.floor(limit / 4);
   const rest = full.slice(start);
   if (!matches(rest, keywords)) return projectSummary(project, limit);
   return full.slice(0, start) + '\n[…]\n' + relevantExcerpt(rest, keywords, limit - start - 5);
+}
+
+const GITHUB_OVERVIEW_TTL = 5 * 60_000;
+const githubOverviewCache = new Map<string, { at: number; value: NonNullable<AiWorkContext['github']> }>();
+
+/** Aperçu du dépôt relié, lu par l’appareil avec un cache court : un échec (PWA, `gh` absent) ne bloque jamais la demande. */
+export async function githubOverviewFor(project: Pick<Project, 'id' | 'github_repo'> | undefined): Promise<AiWorkContext['github'] | undefined> {
+  const repo = project?.github_repo;
+  if (!project || !repo) return undefined;
+  const key = `${project.id}:${repo}`;
+  const hit = githubOverviewCache.get(key);
+  if (hit && Date.now() - hit.at < GITHUB_OVERVIEW_TTL) return hit.value;
+  try {
+    const overview = await api.githubOverview(project.id);
+    const value = { repo: overview.repo, description: overview.description, readme: overview.readme, tree: overview.tree };
+    githubOverviewCache.set(key, { at: Date.now(), value });
+    return value;
+  } catch { return undefined; }
 }
 
 export interface LoadAiContextOptions {
@@ -274,6 +292,7 @@ export async function loadAiContext(options: LoadAiContextOptions): Promise<AiWo
   // déjà donnée au modèle. Sans texte saisi, conserver la sélection ciblée.
   const skip = new Set([...linkedTaskDocuments, ...sources.map(({ id }) => id), ...openTasks.map(({ id }) => id)]);
   if (options.taskId) skip.add(options.taskId);
+  const github = await githubOverviewFor(project);
   return {
     project: project?.name,
     // L’activité suit les tâches et notes créées même sans texte saisi ; seul
@@ -282,6 +301,7 @@ export async function loadAiContext(options: LoadAiContextOptions): Promise<AiWo
       ...(project.context_summary && { projectSummary: relevantProjectSummary(project, keywords) }),
       projectActivity: activityLines(state, project.id, skip),
     }),
+    ...(github && { github }),
     projectBrief: readProjectAiBrief(options.projectId),
     sources,
     relatedTasks: relatedTaskTitles,

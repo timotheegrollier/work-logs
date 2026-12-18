@@ -649,6 +649,34 @@ describe('résumé du contexte du projet', () => {
     }
   });
 
+  test('le dépôt relié joint son aperçu aux demandes du projet, sans bloquer en cas d’échec', async () => {
+    const server = await useRealApi();
+    try {
+      const project = await api.createProject({ name: 'Déploiement', github_repo: 'Murgat-Ingenierie/deployer' });
+      const overview = vi.spyOn(api, 'githubOverview').mockResolvedValue({
+        repo: 'Murgat-Ingenierie/deployer', private: true, description: 'Déploiement des postes',
+        defaultBranch: 'main', readme: '# Déploiement\nPar Ansible.', tree: [{ name: 'src', type: 'dir' }, { name: 'README.md', type: 'file' }],
+      });
+      const loaded = await loadAiContext({ projectId: project.id, title: 'Ansible' });
+      expect(overview).toHaveBeenCalledWith(project.id);
+      expect(loaded.github?.repo).toBe('Murgat-Ingenierie/deployer');
+      const prompt = buildSuggestPrompt('Ansible', selectedAiContext(loaded, []));
+      expect(prompt.user).toContain('Dépôt GitHub relié');
+      expect(prompt.user).toContain('Déploiement des postes');
+      expect(prompt.user).toContain('src/');
+      expect(prompt.user).toContain('Par Ansible.');
+      expect(buildCompleteNotePrompt('Ansible', selectedAiContext(loaded, [])).user).toContain('Dépôt GitHub relié');
+      // Lecture impossible (gh absent ou PWA) : le contexte reste utilisable, sans GitHub.
+      const other = await api.createProject({ name: 'Autre déploiement', github_repo: 'Murgat-Ingenierie/autre' });
+      overview.mockRejectedValueOnce(new Error('gh absent'));
+      const failed = await loadAiContext({ projectId: other.id, title: 'Ansible' });
+      expect(failed.github).toBeUndefined();
+      expect(failed.project).toBe('Autre déploiement');
+    } finally {
+      await server.close();
+    }
+  });
+
   test('une note de tâche décochée disparaît aussi du planning et du vocabulaire', async () => {
     const linked = summary('pompe', { title: 'Pompe zirchon' });
     mockState([linked], [task('t', { title: linked.title, entry_id: linked.id, due_date: '2027-01-21' })]);
@@ -664,10 +692,12 @@ describe('résumé du contexte du projet', () => {
 
   test('privilégie la section utile d’un long fichier de consignes avec un budget fixe', () => {
     const project = { context_summary: '# Projet MM\n' + 'Notes de version. '.repeat(350) + '\n\n## Facturation\n\nÉviter une double saisie dans Odoo.' };
-    const summary = relevantProjectSummary(project, contextWords('Facturation alevins'));
+    const summary = relevantProjectSummary(project, contextWords('Facturation alevins'), 4000);
     expect(summary).toContain('# Projet MM');
     expect(summary).toContain('Éviter une double saisie dans Odoo.');
     expect(summary.length).toBeLessThanOrEqual(4000);
+    // Sans budget explicite, le texte saisi part en entier (limite de stockage).
+    expect(relevantProjectSummary(project, contextWords('Facturation alevins'))).toBe(project.context_summary);
   });
 
   test('limite les lignes récentes, sans Google, doublon de tâche ni éléments d’un autre projet', () => {
