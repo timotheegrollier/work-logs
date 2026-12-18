@@ -345,13 +345,15 @@ describe('écrire une entrée', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Sous-tâches de l’entrée liée, une par ligne')).toHaveValue('Relire\nPayer');
     });
-    // Le prompt connaît le projet et le profil ; une tâche ou une note sans mot
-    // commun avec la tâche n'est plus envoyée, ni comme titre ni comme vocabulaire.
+    // Le prompt connaît le projet et le profil ; les tâches et notes sans mot
+    // commun avec la tâche ne partent que dans l'activité récente du projet,
+    // jamais comme sources ni comme vocabulaire.
     const sent = (aiBodies.at(-1) as { messages: { role: string; content: string }[] }).messages[1].content;
     expect(sent).toContain('Profil : Dev solo en pisciculture');
     expect(sent).toContain('Projet : Chantier');
-    expect(sent).not.toContain('Relire le devis');
-    expect(sent).not.toContain('Compte rendu');
+    expect(sent).toContain('Activité récente du projet');
+    expect(sent).toContain('Relire le devis');
+    expect(sent).toContain('Compte rendu');
     expect(sent).not.toContain('Vocabulaire du métier');
     await user.click(screen.getByRole('button', { name: 'Créer et ouvrir' }));
     await waitFor(() => expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue('Préparer le dossier'));
@@ -799,7 +801,7 @@ describe('écrire une entrée', () => {
     await waitFor(() => expect(row(api.db, "SELECT content_md FROM entries WHERE id='en_panne'").content_md).toBe(completed));
   });
 
-  test('Compléter une note ignore les tâches sans lien du même projet, y compris leur vocabulaire', async () => {
+  test('Compléter une note : les tâches sans lien ne partent que dans l’activité récente, jamais en tâches liées ni vocabulaire', async () => {
     localStorage.setItem('worklogs-ai-key', 'cle-test');
     mockAiSuggest('La vanne fuit au raccord.');
     seedData(api.db, {
@@ -816,17 +818,24 @@ describe('écrire une entrée', () => {
     fireEvent.click(await aiAction('Compléter'));
     const proposal = await screen.findByRole('region', { name: 'Note proposée' });
     const messages = (aiBodies.at(-1) as { messages: { role: string; content: string }[] }).messages;
-    expect(messages[1].content).not.toMatch(/gabin/i);
+    // Sans lien avec la note : visibles dans l'activité récente décochable,
+    // mais ni dans les tâches liées ni dans le vocabulaire transmis.
+    expect(messages[1].content).toContain('Activité récente du projet');
+    expect(messages[1].content).toContain('Faire le point avec Gabin');
+    expect(messages[1].content).not.toMatch(/Tâches liées :[^\n]*gabin/i);
+    expect(messages[1].content).not.toMatch(/Vocabulaire du métier :[^\n]*gabin/i);
     expect(messages[1].content).toContain('Tâches liées : Contrôler le joint');
     expect(messages[1].content).toContain('Déjà écrit :\nLa vanne fuit au raccord.');
     expect(messages[0].content).toContain('Les faits peuvent venir du titre et du texte de la note');
     fireEvent.click(screen.getByText('Contexte utilisé par l’IA'));
     const context = document.querySelector<HTMLElement>('.ai-context-details')!;
-    expect(context).not.toHaveTextContent(/gabin/i);
+    expect(context).toHaveTextContent('Activité récente pour les prochaines demandes');
+    expect(context).toHaveTextContent(/Faire le point avec Gabin/);
     fireEvent.click(within(proposal).getByRole('button', { name: 'Plus court' }));
     await waitFor(() => expect(aiBodies).toHaveLength(2));
     const refined = (aiBodies.at(-1) as { messages: { role: string; content: string }[] }).messages;
-    expect(refined[1].content).not.toMatch(/gabin/i);
+    expect(refined[1].content).toContain('Activité récente du projet');
+    expect(refined[1].content).not.toMatch(/Tâches liées :[^\n]*gabin/i);
     expect(refined[1].content).toContain('Consigne d’affinement de l’utilisateur :\nPlus court');
     await waitFor(() => expect(proposal).toHaveAttribute('aria-busy', 'false'));
     expect(row(api.db, "SELECT content_md FROM entries WHERE id='en_vanne'").content_md).toBe('La vanne fuit au raccord.');

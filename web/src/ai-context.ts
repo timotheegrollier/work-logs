@@ -276,8 +276,10 @@ export async function loadAiContext(options: LoadAiContextOptions): Promise<AiWo
   if (options.taskId) skip.add(options.taskId);
   return {
     project: project?.name,
-    ...(project?.context_summary && {
-      projectSummary: relevantProjectSummary(project, keywords),
+    // L’activité suit les tâches et notes créées même sans texte saisi ; seul
+    // le résumé manuel est conditionné à sa présence.
+    ...(project && {
+      ...(project.context_summary && { projectSummary: relevantProjectSummary(project, keywords) }),
       projectActivity: activityLines(state, project.id, skip),
     }),
     projectBrief: readProjectAiBrief(options.projectId),

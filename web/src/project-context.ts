@@ -4,7 +4,7 @@ type ActivityState = Pick<AppState, 'tasks' | 'entries'>;
 export interface ActivityLine { id: string; text: string }
 
 const recent = (a: { updated_at: string; id: string }, b: typeof a) =>
-  b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id);
+  (b.updated_at ?? '').localeCompare(a.updated_at ?? '') || a.id.localeCompare(b.id);
 
 function shorten(value: string, limit: number): string {
   const clean = value.replace(/\s+/g, ' ').trim();

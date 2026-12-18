@@ -4605,9 +4605,14 @@ Cette projection évite une nouvelle écriture à chaque modification, un confli
 synchronisation ou une génération IA payante. Les choix durables restent à consigner
 dans le texte manuel.
 
-Renseigner la fiche permet de joindre ses passages utiles et l’activité aux demandes
-de rédaction et de suggestion. Les identifiants de sources servent à filtrer les
-exclusions avant l’envoi. Une action limitée à des sources précises conserve ce périmètre
-et peut utiliser le texte manuel du projet pour interpréter les termes et contraintes.
-Le résumé ne constitue jamais une preuve d’exécution. Il ne fait pas partie de la clé
-de fraîcheur des suivis individuels, pour éviter de les relancer tous à chaque saisie.
+Les demandes qui passent par le contexte du projet — assistant sur le projet affiché
+ou nommé, gestes IA d’une note ou d’une tâche, idées de tâches — reçoivent l’activité
+recalculée à chaque envoi, qu’un texte manuel soit renseigné ou non : créer une tâche
+ou une note suffit à la faire entrer dans le contexte de la demande suivante. Le texte
+manuel, lui, ne part que lorsqu’il existe ; ses passages utiles sont retrouvés dans les
+longs fichiers. Les identifiants de sources servent à filtrer les exclusions avant
+l’envoi. Une action limitée à des sources précises — mise en page, fusions,
+planification, suivis automatiques — conserve ce périmètre et ne reçoit que le texte
+manuel du projet, jamais l’activité élargie. Le résumé ne constitue jamais une preuve
+d’exécution. Il ne fait pas partie de la clé de fraîcheur des suivis individuels, pour
+éviter de les relancer tous à chaque saisie.

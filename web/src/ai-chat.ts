@@ -1487,18 +1487,21 @@ function namedProjects(projects: Project[], text: string): Set<string> {
 }
 
 function chatProjectContext(context: ChatContext, state: AppState, targets: Set<string>, words: Set<string>): string {
-  const projects = context.projects.filter((project) => targets.has(project.id) && project.context_summary);
+  // Le résumé manuel est facultatif : l’activité des projets visés part même
+  // sans lui, recalculée à chaque demande depuis les tâches et notes créées.
+  const projects = context.projects.filter((project) => targets.has(project.id));
   if (!projects.length) return '';
   const limit = Math.min(4000, Math.floor(6000 / projects.length));
   const skip = new Set(context.documents.map(({ id }) => id));
   const summaries = projects.map((project) => ({
     projet: truncate(project.name, 80),
     code: context.scope ? undefined : projectCode(project.id, context.projects),
-    résumé: relevantProjectSummary(project, words, limit),
+    ...(project.context_summary && { résumé: relevantProjectSummary(project, words, limit) }),
     // Une consultation ciblée reste limitée à la note ou aux tâches demandées.
     activité: context.scope ? undefined : activityLines(state, project.id, skip)
       .slice(0, Math.ceil(12 / projects.length)).map(({ text }) => text),
-  }));
+  })).filter((summary) => summary.résumé || summary.activité?.length);
+  if (!summaries.length) return '';
   return 'Résumé du contexte des projets concernés (données JSON) :\n' + JSON.stringify(summaries);
 }
 
@@ -1526,12 +1529,14 @@ async function askProjectTaskIdeas(settings: AiSettings, input: ChatInput, state
   const budget = Math.floor(6000 / projects.length);
   const data = projects.map((project, index) => {
     const { id, name } = project;
+    // Même sans texte saisi, l’activité récente créée depuis fait partie des repères.
+    const lines = activityLines(state, id).slice(0, projects.length === 1 ? 12 : 4).map(({ text }) => text);
     return {
       code: `P${index + 1}`,
       projet: truncate(name, 80),
       repères: truncate(readProjectAiBrief(id), 500) || undefined,
       résumé: projectSummary(project, Math.min(4000, budget)) || undefined,
-      activité: project.context_summary ? activityLines(state, id).slice(0, projects.length === 1 ? 12 : 4).map(({ text }) => text) : undefined,
+      activité: lines.length ? lines : undefined,
       tâches: state.tasks.filter(({ project_id, entry_id }) => project_id === id && !archived.has(entry_id))
         .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || b.updated_at.localeCompare(a.updated_at))
         .slice(0, 6).map(({ title, status }) => ({ titre: truncate(title, 100), statut: STATUS_LABELS[status] })),

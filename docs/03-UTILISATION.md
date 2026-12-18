@@ -721,14 +721,15 @@ blocage dans le début des notes. Il ne modifie jamais tes consignes. **Copier l
 de partager le texte et l’activité avec un agent externe de ton choix.
 
 Le texte manuel (12 000 caractères maximum) fait partie des sauvegardes et de la
-synchronisation Drive si tu l’utilises. Une fois ce texte renseigné, l’assistant et les
-outils IA peuvent recevoir un passage du résumé et, pour les suggestions et la rédaction,
-des extraits de l’activité récente. Pour cibler un projet depuis **Tout**, écris par exemple
-« Prépare un prompt pour la page devis du projet MM ». Une demande centrée sur une seule
-note, la mise en page, les fusions, le suivi automatique et les actions de planification
-conservent leur sélection de sources et reçoivent uniquement les repères manuels en complément.
-Vider le champ et enregistrer retire ce contexte supplémentaire. L’activité reste consultable
-dans le projet.
+synchronisation Drive si tu l’utilises. L’activité récente est recalculée à chaque
+demande IA du projet — créer une tâche ou une note suffit — et elle les accompagne même
+sans texte manuel ; un résumé renseigné ajoute tes consignes durables au même envoi.
+Pour cibler un projet depuis **Tout**, écris par exemple « Prépare un prompt pour la
+page devis du projet MM » : l’assistant reçoit alors le contexte du projet nommé.
+La mise en page, les fusions, le suivi automatique et les actions de planification
+conservent leur sélection de sources et ne reçoivent que les repères manuels en
+complément. Vider le champ et enregistrer retire le résumé manuel ; l’activité, elle,
+reste consultable dans le projet et continue d’alimenter les demandes du projet.
 
 ### Consulter et agir sur GitHub
 

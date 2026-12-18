@@ -197,7 +197,8 @@ test('assistant : génère des tâches pour le projet affiché et renouvelle les
     await expect(applyFirst).toBeVisible();
     expect(prompts[0]).toContain('Remise en service du compresseur');
     expect(prompts[0]).toContain('Relevés de pression après entretien');
-    expect(prompts[0]).not.toContain('Trois mesures réservées au journal.');
+    // Sans résumé saisi, l’activité récente du projet affiché suit les notes créées.
+    expect(prompts[0]).toContain('Trois mesures réservées au journal.');
     expect((await tasksOf(request, project.id)).map(({ title }) => title)).toEqual(['Changer les joints du compresseur']);
 
     await chat.getByRole('button', { name: 'Autres propositions de tâches' }).click();

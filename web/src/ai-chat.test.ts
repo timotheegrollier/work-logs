@@ -97,7 +97,9 @@ describe('propositions de tâches pour les projets', () => {
     expect(calls).toHaveLength(1);
     expect(user(calls[0])).toContain('Retour de maintenance');
     expect(user(calls[0])).toContain('Planifier une visite');
-    expect(user(calls[0])).not.toMatch(/Texte à garder local|Ancienne note|Dossier confidentiel|Tâche hors périmètre|Historique hors sujet/);
+    // L’extrait de la note du projet affiché fait partie de son activité récente.
+    expect(user(calls[0])).toContain('Texte à garder local');
+    expect(user(calls[0])).not.toMatch(/Ancienne note|Dossier confidentiel|Tâche hors périmètre|Historique hors sujet/);
     expect(system(calls[0])).toContain('une rubrique ## Étapes');
     expect(result.proposals).toEqual([expect.objectContaining({
       kind: 'create_task', project_id: 'p1', title: 'Mesurer la pression au redémarrage', status: 'todo', due_date: null,
@@ -679,8 +681,9 @@ describe('lecture locale et classement', () => {
     }, { ...settings, profile: 'P'.repeat(3000) });
     const prompt = user(calls[0]);
     // Plafond relevé avec la règle de préservation du format d’écriture, puis l’initiative et les suites (§98),
-    // puis la règle de désignation par titre exact et la clarté des étapes (jamais « tâche1 »).
-    expect(system(calls[0]).length + prompt.length - MAX_CHAT_MESSAGE).toBeLessThan(19_500);
+    // puis la règle de désignation par titre exact et la clarté des étapes (jamais « tâche1 »),
+    // puis l’activité récente du projet affiché, jointe même sans résumé saisi (§113 révisé).
+    expect(system(calls[0]).length + prompt.length - MAX_CHAT_MESSAGE).toBeLessThan(21_000);
     expect(lines(prompt, 'Projets')).toHaveLength(30);
     expect(titles(prompt)).toHaveLength(50);
     expect(titles(prompt).every((title) => title.length <= 60)).toBe(true);
@@ -2575,6 +2578,20 @@ describe('résumés de projets dans l’assistant', () => {
       expect(user(call)).toContain('Contrat web.');
       expect(user(call)).not.toContain('Contrat historique.');
     }
+  });
+
+  test('sans texte saisi, l’activité du projet nommé ou affiché suit les tâches créées', async () => {
+    mockState({ projects: [
+      { ...project('mm-id', 'MM') },
+      { ...project('other-id', 'Autre'), context_summary: 'Règle confidentielle extérieure.' },
+    ], tasks: [task('routeur', { project_id: 'mm-id', title: 'Poser le routeur', priority: 'high' })] });
+    const calls = stubAi(json({ reply: 'Voici.' }), json({ reply: 'Voici.', actions: [] }));
+    await ask({ text: 'Que reste-t-il à faire ?', projectId: 'mm-id' });
+    expect(user(calls[0])).toContain('priorité haute');
+    expect(user(calls[0])).not.toMatch(/"résumé"|Règle confidentielle extérieure/);
+    await ask({ text: PROJECT_TASK_IDEAS_PROMPT, projectId: 'mm-id' });
+    expect(user(calls[1])).toContain('Poser le routeur');
+    expect(user(calls[1])).not.toMatch(/Règle confidentielle extérieure/);
   });
 
   test('les idées de tâches combinent texte manuel, repères locaux et décisions récentes du projet choisi', async () => {

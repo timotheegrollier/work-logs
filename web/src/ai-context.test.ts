@@ -110,7 +110,9 @@ describe('contexte IA limité au projet', () => {
     const context = await loadAiContext({ projectId: 'p1', title: 'Compte rendu', text: 'La pompe fuit.' });
     expect(read.mock.calls).toEqual([['pump']]);
     expect(context.relatedTasks).toEqual([]);
-    expect(JSON.stringify(context)).not.toContain('Gabin');
+    // Ni source ni vocabulaire, mais l’activité récente du projet la mentionne.
+    expect(context.vocabulary).not.toContain('gabin');
+    expect(context.projectActivity?.map(({ text }) => text).join('\n')).toContain('Réunion avec Gabin.');
   });
 
   test('le mot compte reste pertinent hors de l’expression compte rendu', async () => {
@@ -619,6 +621,29 @@ describe('résumé du contexte du projet', () => {
       expect((await api.state()).projects.find(({ id }) => id === project_id)?.context_summary).toBe(manual);
       await api.updateProject(project.id, { context_summary: null });
       expect((await loadAiContext({ projectId: project_id, title: 'Nouvelle interface' })).projectSummary).toBeUndefined();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('sans texte saisi, l’activité créée depuis alimente quand même les demandes IA du projet', async () => {
+    const server = await useRealApi();
+    try {
+      const project = await api.createProject({ name: 'Atelier frais' });
+      await api.createTask({ title: 'Poser le routeur', priority: 'high', project_id: project.id });
+      await api.createEntry({ title: 'Arbitrage réseau', project_id: project.id, content_md: 'Décision de séparer le Wi-Fi invités.' });
+      const loaded = await loadAiContext({ projectId: project.id, title: 'Câblage baie' });
+      expect(loaded.projectSummary).toBeUndefined();
+      expect(loaded.projectActivity?.map(({ text }) => text).join('\n')).toContain('Poser le routeur');
+      expect(loaded.projectActivity?.map(({ text }) => text).join('\n')).toContain('Décision de séparer le Wi-Fi invités.');
+      const prompt = buildSuggestPrompt('Câblage baie', selectedAiContext(loaded, []));
+      expect(prompt.user).toContain('Activité récente du projet');
+      expect(prompt.user).not.toContain('Résumé du contexte du projet');
+      // Une note créée ensuite entre dans l’activité de la demande suivante, sans rien réécrire.
+      await api.createEntry({ title: 'Test débit', project_id: project.id, content_md: 'Mesure validée à 940 Mb/s.' });
+      const next = await loadAiContext({ projectId: project.id, title: 'Câblage baie' });
+      expect(next.projectActivity?.map(({ text }) => text).join('\n')).toContain('Mesure validée à 940 Mb/s.');
+      expect((await api.state()).projects.find(({ id }) => id === project.id)?.context_summary ?? null).toBeNull();
     } finally {
       await server.close();
     }

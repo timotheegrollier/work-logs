@@ -1,5 +1,21 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Activité récente toujours jointe au contexte IA — 2026-12-18, v0.112.1
+
+- Le résumé manuel n’est plus la condition de l’activité : les demandes IA du projet
+  (assistant sur le projet affiché ou nommé, gestes d’une note ou d’une tâche, idées de
+  tâches) reçoivent l’activité récente recalculée à chaque envoi, même sans texte saisi.
+  Créer une tâche ou une note la fait entrer dans le contexte de la demande suivante.
+  Les gestes limités à des sources précises (mise en page, fusions, planification,
+  suivis automatiques) gardent le texte manuel seul (§113 révisé).
+- Durcissement : le tri de l’activité tolère une date absente, trouvé par le corpus de
+  mesure des prompts (`scripts/measure-ai-prompts`, trois tests scripts rouges avant le fix).
+- `./scripts/check.sh` vert avec **2 537 tests** dont un échec attendu (410 API ·
+  1 783 front · 52 desktop · 61 scripts · 45 Worker · 11 relais · 153 navigateur ·
+  22 Electron). Tests : `ai-context` et `ai-chat` (activité sans résumé, note créée
+  ensuite), assertions d’`App.ai`/`App.writing` resserrées sur sources/planning/
+  vocabulaire, `e2e/ai-chat.spec.ts` (extrait de note récent dans les idées de tâches).
+
 ## Résumé du contexte des projets — 2026-12-18, v0.112.0
 
 - **Gérer les projets → Contexte** (bouton « Contexte » par projet) : un texte Markdown

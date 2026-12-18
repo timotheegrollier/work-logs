@@ -700,11 +700,13 @@ describe('IA dans les notes : contexte, affinement et actions', () => {
     await screen.findByRole('region', { name: 'Tâches suggérées' });
     const sent = JSON.stringify(aiBodies.at(-1));
     expect(sent).toContain('Réparer la pompe — priorité haute ; échéance 2026-11-01');
-    // Une tâche du projet sans mot commun avec la note n'est plus envoyée du tout.
-    expect(sent).not.toContain('Commander des fournitures');
-    expect(sent).not.toContain('2026-10-15');
+    // Une tâche du projet sans mot commun avec la note n'est plus envoyée comme
+    // tâche voisine au planning, mais son titre reste dans l'activité récente.
+    expect(sent).toContain('Commander des fournitures');
+    expect(sent).not.toContain('- Commander des fournitures — priorité');
     expect(sent).not.toContain('Pompe secrète');
-    expect(sent).not.toContain('Pompe terminée');
+    expect(sent).toContain('Terminée — Pompe terminée');
+    expect(sent).not.toContain('- Pompe terminée — priorité');
     fireEvent.click(screen.getByText('Contexte utilisé par l’IA'));
     expect(screen.getByText('Réparer la pompe — priorité haute ; échéance 2026-11-01')).toBeInTheDocument();
     // Le contexte affiché est celui envoyé.
