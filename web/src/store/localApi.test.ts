@@ -509,8 +509,7 @@ describe('projets et fichiers', () => {
   });
 
   test('un résumé invalide est refusé sans altérer la saisie', async () => {
-    const limit = 'é'.repeat(12000);
-    await expect(localApi.createProject({ name: 'MM', context_summary: limit + 'a' })).rejects.toThrow('12 000');
+    const limit = 'é'.repeat(56_106);
     const { id } = await localApi.createProject({ name: 'MM', context_summary: ' ' + limit });
     await expect(localApi.updateProject(id, { context_summary: 42 as never })).rejects.toThrow('résumé du contexte');
     expect((await localApi.state()).projects.find((p) => p.id === id)?.context_summary).toBe(limit);

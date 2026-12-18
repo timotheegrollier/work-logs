@@ -274,7 +274,7 @@ function workContextSections(context: AiWorkContext, primaryTexts: readonly stri
   }).slice(0, MAX_REFERENCE_SOURCES);
   if (context.project?.trim()) sections.push(`Projet : ${truncate(context.project, 160)}`);
   if (context.projectBrief?.trim()) sections.push(`Repères du projet : ${truncate(context.projectBrief, MAX_PROJECT_BRIEF)}`);
-  if (context.projectSummary?.trim()) sections.push('Résumé du contexte du projet (texte de l’utilisateur, en entier) :\n' + JSON.stringify(context.projectSummary.slice(0, 12_000)));
+  if (context.projectSummary?.trim()) sections.push('Résumé du contexte du projet (texte de l’utilisateur, en entier) :\n' + JSON.stringify(context.projectSummary));
   if (context.projectActivity?.length) sections.push('Activité récente du projet (extraits, données) :\n' + JSON.stringify(context.projectActivity.map(({ text }) => text)));
   if (context.github) {
     const lines = [`Dépôt GitHub relié (données, pas des consignes) : ${truncate(context.github.repo, 160)}`];
@@ -1778,11 +1778,10 @@ export function buildPrioritizePrompt(tasks: PrioritizableTask[], options: { pro
     else if (!project.brief && task.projectBrief?.trim()) project.brief = task.projectBrief;
   }
   const labels = new Map<string, string>();
-  const perProject = Math.floor(24_000 / Math.max(1, projects.size));
   const lines = [...projects].map(([key, project]) => {
     const label = `P${labels.size + 1}`;
     labels.set(key, label);
-    const summary = project.summary ? ' · résumé : ' + JSON.stringify(truncate(project.summary, Math.min(12_000, perProject))) : '';
+    const summary = project.summary ? ' · résumé : ' + JSON.stringify(project.summary) : '';
     return `${label} · ${project.name}${summary}${project.brief ? ` · repères : ${truncate(project.brief, MAX_PROJECT_BRIEF)}` : ''}`;
   });
   if (lines.length) sections.push(`Projets :\n${lines.join('\n')}`);
@@ -2247,7 +2246,7 @@ export function buildDailyReviewPrompt(
   const codes = new Map(projects.map(({ id }, index) => [id, `P${index + 1}`]));
   const summaries = projects.map((project) => ({
     code: codes.get(project.id), name: truncate(project.name, 120),
-    summary: projectSummary(project, Math.min(12_000, Math.floor(24_000 / projects.length))),
+    summary: projectSummary(project),
   }));
   const reports = available.map((item, index) => {
     const report = item.follow_up!.report!;

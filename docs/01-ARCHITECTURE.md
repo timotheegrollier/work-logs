@@ -191,7 +191,7 @@ Deux points non évidents, couverts par `api/test/migration.test.js` :
 | POST · DELETE | `/api/tasks/:id/documents/:entryId` | associer ou retirer un document de référence local ou Google ; la note principale reste attachée |
 | POST | `/api/tasks/merge` | fusionne les notes des tâches choisies et conserve les références, en une transaction (contrat `entry-merge.js`) |
 | PATCH | `/api/tasks/:id/move` | `{status, position}` puis renumérotation |
-| POST · PUT · DELETE | `/api/projects[/:id]` | créer · modifier le nom, la couleur ou le résumé manuel (`context_summary`, 12 000 caractères maximum, vide → NULL) · supprimer |
+| POST · PUT · DELETE | `/api/projects[/:id]` | créer · modifier le nom, la couleur ou le résumé manuel (`context_summary`, texte sans limite de taille, vide → NULL) · supprimer |
 | POST · PUT · DELETE | `/api/categories[/:id]` | créer · renommer/recolorer/reparent · supprimer en remontant contenu et enfants dans le parent |
 | POST | `/api/uploads` | multipart `file` + `entry_id` (obligatoire) |
 | GET | `/api/files/:stored` | télécharger (`Content-Disposition: attachment`, nom RFC 6266) |

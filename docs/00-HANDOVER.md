@@ -1,5 +1,17 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Résumé du contexte sans limite de taille — 2026-12-18, v0.113.1
+
+- Le plafond de 12 000 caractères du résumé du contexte (§113) est supprimé partout :
+  stockage API et PWA, import `.md`, collage manuel et envois à l’IA. Un fichier de
+  56 106 caractères s’importe et se conserve en entier sur le projet ; le résumé part
+  au complet dans les demandes du projet, des gestes IA à l’assistant (§114 révisé,
+  limite JSON du serveur portée par `express.json` à 5 Mio). Les seuls refus qui
+  restent sont le type (texte attendu, zéro interdit) et l’extension à l’import.
+- `./scripts/check.sh` vert avec **2 545 tests** dont un échec attendu (mêmes comptes
+  que la v0.113.0). Tests adaptés : `projects` et `localApi` (56 106 caractères
+  conservés), `App.tasks` (saisie et import d’un long `.md`, refus du `.pdf` conservé).
+
 ## Dépôt GitHub relié et contexte au complet dans l’IA — 2026-12-18, v0.113.0
 
 - **GitHub dans le contexte IA (§114).** Pour un projet relié à un dépôt, l’application

@@ -1,7 +1,4 @@
 import { plainText, type AppState, type EntrySummary, type Project, type Task } from './lib';
-import { MAX_PROJECT_CONTEXT } from '../../api/src/project-context.js';
-
-export { MAX_PROJECT_CONTEXT };
 
 type ActivityState = Pick<AppState, 'tasks' | 'entries'>;
 export interface ActivityLine { id: string; text: string }
@@ -77,9 +74,9 @@ export function projectActivity(state: ActivityState, projectId: string): string
 }
 
 /** Pour les actions qui ne lisent pas le journal, seul le texte saisi accompagne
- * les données choisies. Par défaut il part en entier (jusqu’à la limite de
- * stockage) ; un budget explicite plus petit garde le début et la fin. */
-export function projectSummary(project: Pick<Project, 'context_summary'> | undefined, limit = MAX_PROJECT_CONTEXT): string {
+ * les données choisies. Par défaut il part en entier, sans limite de taille ;
+ * un budget explicite plus petit garde le début et la fin. */
+export function projectSummary(project: Pick<Project, 'context_summary'> | undefined, limit = Number.POSITIVE_INFINITY): string {
   const value = project?.context_summary?.trim() ?? '';
   if (value.length <= limit) return value;
   const end = Math.floor(limit / 4);

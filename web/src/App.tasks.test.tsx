@@ -1344,9 +1344,9 @@ describe('projets', () => {
     const modal = screen.getByRole('dialog', { name: /MM Résumé du contexte/ });
     const field = within(modal).getByLabelText('Résumé du contexte');
     const save = within(modal).getByRole('button', { name: 'Enregistrer' });
-    fireEvent.change(field, { target: { value: 'x'.repeat(12001) } });
-    expect(save).toBeDisabled();
-    expect(field).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(field, { target: { value: 'x'.repeat(56_106) } });
+    expect(save).toBeEnabled();
+    expect(field).not.toHaveAttribute('aria-invalid');
     fireEvent.change(field, { target: { value: 'Mon brouillon' } });
     vi.mocked(window.confirm).mockReturnValueOnce(false);
     fireEvent(modal, new Event('cancel', { cancelable: true }));
@@ -1364,7 +1364,7 @@ describe('projets', () => {
     expect(row(api.db, 'SELECT context_summary FROM projects').context_summary).toBeNull();
   });
 
-  test('le résumé du contexte s’importe depuis un fichier .md, avec refus des trop longs et des autres formats', async () => {
+  test('le résumé du contexte s’importe depuis un fichier .md sans limite de taille, refus des autres formats', async () => {
     seedData(api.db, { projects: [{ id: 'p', name: 'MM' }] });
     render(<App />);
     const projects = await openProjects();
@@ -1382,15 +1382,12 @@ describe('projets', () => {
     expect(await within(modal).findByRole('alert')).toHaveTextContent(/fichier \.md/);
     expect(field).toHaveValue('');
 
-    await importer('AGENTS.md', 'x'.repeat(12_001));
-    expect(await within(modal).findByRole('alert')).toHaveTextContent(/12 000 maximum/);
-    expect(field).toHaveValue('');
-
-    await importer('CLAUDE.md', '# Consignes\nRelire la33.');
-    await waitFor(() => expect(field).toHaveValue('# Consignes\nRelire la33.'));
+    const big = '# AGENTS\n' + 'x'.repeat(56_097);
+    await importer('AGENTS.md', big);
+    await waitFor(() => expect(field).toHaveValue(big));
     fireEvent.click(within(modal).getByRole('button', { name: 'Enregistrer' }));
     await waitFor(() => expect(screen.queryByLabelText('Résumé du contexte')).not.toBeInTheDocument());
-    expect(row(api.db, 'SELECT context_summary FROM projects WHERE id=?', 'p').context_summary).toBe('# Consignes\nRelire la33.');
+    expect(row(api.db, 'SELECT context_summary FROM projects WHERE id=?', 'p').context_summary).toBe(big);
   });
 
   test('renomme un projet', async () => {

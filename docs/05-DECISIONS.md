@@ -4592,7 +4592,9 @@ ou compliqué.
 ## 113. Résumé du contexte par projet
 
 Le texte fourni par l’utilisateur ou ses agents appartient au projet. La colonne
-`projects.context_summary` et la même propriété en PWA acceptent 12 000 caractères,
+`projects.context_summary` et la même propriété en PWA acceptent le texte sans limite
+de taille (un long `AGENTS.md` importé en entier, révisé le 2026-12-18 après un refus
+à 56 106 caractères),
 avec effacement explicite par `null`. Un ancien client qui omet ce champ lors d’une
 fusion conserve la valeur connue. Les consignes IA enregistrées sur l’appareil restent
 locales. Aucune migration implicite de ces données privées vers Drive.
@@ -4632,7 +4634,7 @@ arborescence racine en noms seuls — 60 entrées au plus — et README tronqué
 défaut, extrait tronqué à 16 000 caractères, chemin validé côté serveur). Le contenu
 GitHub est présenté au modèle comme des données, jamais comme des consignes (même
 règle que les documents de référence). Le contexte du projet part en entier dans ses
-bornes de lecture : résumé saisi jusqu’à sa limite de stockage (12 000 caractères),
+bornes de lecture : résumé saisi en entier, sans limite de taille,
 README et fichiers nommés jusqu’à l’extrait serveur ; aucune coupe intermédiaire à
 2 000–4 000 caractères ne subsiste sur ces éléments. Seuls l’activité récente et les
 sources documentaires restent des sélections bornées, par construction (§113).
@@ -4645,4 +4647,4 @@ en plus, le contenu des fichiers nommés dans le message de l’utilisateur (deu
 plus). Les idées de tâches de l’assistant reçoivent le même aperçu. « Contexte utilisé
 par l’IA » nomme le dépôt joint, comme il liste les sources. Le résumé du contexte
 (§113) gagne par ailleurs un import local de fichier `.md` : lecture sur l’appareil,
-refus explicite au-delà de 12 000 caractères, aucune troncature silencieuse.
+sans limite de taille ni troncature.

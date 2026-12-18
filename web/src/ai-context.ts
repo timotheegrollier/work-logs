@@ -154,7 +154,7 @@ function relevantExcerpt(text: string, keywords: Set<string>, limit = MAX_SOURCE
 
 /** Le début fixe les objectifs. Dans un long AGENTS.md, retrouver aussi les
  * passages qui concernent la demande, même s'ils figurent tout à la fin. */
-export function relevantProjectSummary(project: Pick<Project, 'context_summary'>, keywords: Set<string>, limit = 12_000): string {
+export function relevantProjectSummary(project: Pick<Project, 'context_summary'>, keywords: Set<string>, limit = Number.POSITIVE_INFINITY): string {
   const full = project.context_summary?.trim();
   if (!full || full.length <= limit || !keywords.size) return projectSummary(project, limit);
   const start = Math.floor(limit / 4);

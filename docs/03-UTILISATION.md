@@ -710,9 +710,9 @@ manuel. Ses entrées et ses tâches restent accessibles sans projet.
 ### Résumé du contexte
 
 Dans **Gérer les projets**, clique sur **Contexte** sur la ligne du projet. Colle les passages
-utiles de ton `AGENTS.md` ou `CLAUDE.md`, **importe un fichier .md** avec le bouton
-**Importer un .md** (lecture sur ton appareil : un fichier trop long pour la limite est
-refusé avec sa taille, rien n’est tronqué en silence), ou écris tes propres consignes.
+utiles de ton `AGENTS.md` ou `CLAUDE.md`, **importe un fichier .md** en entier avec le
+bouton **Importer un .md** (lecture sur ton appareil, sans limite de taille), ou écris
+tes propres consignes.
 Indique l’objectif, les outils, les décisions durables et les règles à respecter. Tu peux
 conserver les titres et les listes Markdown. Évite les secrets et les clés d’accès.
 Clique sur **Enregistrer**.
@@ -723,7 +723,7 @@ modifications. WorkLogs privilégie les phrases qui signalent une décision, un 
 blocage dans le début des notes. Il ne modifie jamais tes consignes. **Copier le tout** permet
 de partager le texte et l’activité avec un agent externe de ton choix.
 
-Le texte manuel (12 000 caractères maximum) fait partie des sauvegardes et de la
+Le texte manuel, sans limite de taille, fait partie des sauvegardes et de la
 synchronisation Drive si tu l’utilises. L’activité récente est recalculée à chaque
 demande IA du projet — créer une tâche ou une note suffit — et elle les accompagne même
 sans texte manuel ; un résumé renseigné ajoute tes consignes durables au même envoi.

@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { MAX_PROJECT_CONTEXT } from '../../../api/src/project-context.js';
 import { api, type Project } from '../lib';
 import { projectActivity } from '../project-context';
 
@@ -20,8 +19,6 @@ export function ProjectContext({ project, onChanged, onClose }: {
   const [copied, setCopied] = useState(false);
   const summary = text.trim();
   const dirty = summary !== initial;
-  // maxLength tronquerait silencieusement le collage d'un long AGENTS.md.
-  const tooLong = summary.length > MAX_PROJECT_CONTEXT;
 
   useLayoutEffect(() => {
     const el = dialog.current!;
@@ -60,7 +57,7 @@ export function ProjectContext({ project, onChanged, onClose }: {
   };
 
   const save = async () => {
-    if (busy || !dirty || tooLong) return;
+    if (busy || !dirty) return;
     if ((project.context_summary ?? '') !== initial && !confirm('Le résumé a changé depuis son ouverture. Remplacer la nouvelle version ?')) return;
     setBusy(true);
     setError('');
@@ -74,8 +71,8 @@ export function ProjectContext({ project, onChanged, onClose }: {
     }
   };
 
-  // Lecture locale uniquement : le fichier ne transite pas, seul le texte
-  // importé (vérifié contre la limite) remplace le contenu du champ.
+  // Lecture locale uniquement : le fichier ne transite pas, seul son texte
+  // remplace le contenu du champ. Aucune limite de taille.
   const importFile = async (file: File | undefined) => {
     if (!file) return;
     setError('');
@@ -84,12 +81,7 @@ export function ProjectContext({ project, onChanged, onClose }: {
       return;
     }
     try {
-      const imported = await file.text();
-      if (imported.trim().length > MAX_PROJECT_CONTEXT) {
-        setError(`Ce fichier fait ${imported.trim().length} caractères : raccourcis-le avant de l’importer (12 000 maximum).`);
-        return;
-      }
-      setText(imported);
+      setText(await file.text());
       setCopied(false);
     } catch {
       setError('Lecture du fichier impossible. Réessaie ou colle son contenu à la place.');
@@ -126,16 +118,13 @@ export function ProjectContext({ project, onChanged, onClose }: {
         <textarea
           id="project-summary"
           aria-describedby="project-context-help project-context-length"
-          aria-invalid={tooLong}
           placeholder="Quels choix faut-il respecter pour travailler sur ce projet ?"
           rows={7}
           value={text}
           disabled={busy}
           onChange={(event) => { setText(event.target.value); setCopied(false); setError(''); }}
         />
-        <p id="project-context-length" className={tooLong ? 'error' : ''}>
-          {tooLong && 'Raccourcis le résumé pour l’enregistrer. '}{summary.length} / {MAX_PROJECT_CONTEXT}
-        </p>
+        <p id="project-context-length">{summary.length} caractères</p>
         <h3>Activité récente</h3>
         <p>Les tâches et notes du projet alimentent cette partie automatiquement, sans appel à l’IA.</p>
         {loadError ? <p className="error" role="alert">Impossible de charger l’activité du projet.</p>
@@ -157,7 +146,7 @@ export function ProjectContext({ project, onChanged, onClose }: {
         <button type="button" className="ghost" onClick={copy} disabled={loadError || activity === null || (!summary && !activity)}>
           {copied ? 'Copié !' : 'Copier le tout'}
         </button>
-        <button type="button" className="task-primary" disabled={busy || !dirty || tooLong} onClick={save}>
+        <button type="button" className="task-primary" disabled={busy || !dirty} onClick={save}>
           {busy ? 'Enregistrement…' : 'Enregistrer'}
         </button>
       </div>

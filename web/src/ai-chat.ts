@@ -1504,7 +1504,6 @@ async function chatProjectContext(context: ChatContext, state: AppState, targets
   // Le dépôt GitHub relié (aperçu et fichiers nommés) part aussi, lu par gh.
   const projects = context.projects.filter((project) => targets.has(project.id));
   if (!projects.length) return '';
-  const limit = Math.min(12_000, Math.floor(24_000 / projects.length));
   const skip = new Set(context.documents.map(({ id }) => id));
   const paths = projects.some((project) => project.github_repo) ? mentionedRepoPaths(requestText) : [];
   const summaries = await Promise.all(projects.map(async (project) => {
@@ -1518,7 +1517,7 @@ async function chatProjectContext(context: ChatContext, state: AppState, targets
     return {
       projet: truncate(project.name, 80),
       code: context.scope ? undefined : projectCode(project.id, context.projects),
-      ...(project.context_summary && { résumé: relevantProjectSummary(project, words, limit) }),
+      ...(project.context_summary && { résumé: relevantProjectSummary(project, words) }),
       // Une consultation ciblée reste limitée à la note ou aux tâches demandées.
       activité: context.scope ? undefined : activityLines(state, project.id, skip)
         .slice(0, Math.ceil(12 / projects.length)).map(({ text }) => text),
@@ -1557,7 +1556,6 @@ async function askProjectTaskIdeas(settings: AiSettings, input: ChatInput, state
     .filter(({ project_id }) => project_id && projectIds.has(project_id)).slice(-24);
   const empty = { notice: '', tasks: [], documents: [], proposals: [] };
   if (!projects.length) return { ...empty, reply: 'Aucun projet à examiner. Choisis un projet du journal ou crée-en un.', usedAi: false };
-  const budget = Math.floor(24_000 / projects.length);
   const data = await Promise.all(projects.map(async (project, index) => {
     const { id, name } = project;
     // Même sans texte saisi, l’activité récente créée depuis fait partie des repères.
@@ -1567,7 +1565,7 @@ async function askProjectTaskIdeas(settings: AiSettings, input: ChatInput, state
       code: `P${index + 1}`,
       projet: truncate(name, 80),
       repères: truncate(readProjectAiBrief(id), 500) || undefined,
-      résumé: projectSummary(project, Math.min(12_000, budget)) || undefined,
+      résumé: projectSummary(project) || undefined,
       activité: lines.length ? lines : undefined,
       ...(github && {
         dépôt: github.repo,
