@@ -432,6 +432,41 @@ describe('retrouver son travail', () => {
     load.mockRestore();
   });
 
+  test('changer de projet garde le panneau Procédures dans l’état choisi, même si seule une procédure peut s’ouvrir', async () => {
+    seedData(api.db, {
+      projects: [{ id: 'pr_a', name: 'Alpha' }, { id: 'pr_b', name: 'Beta' }, { id: 'pr_c', name: 'Gamma' }],
+      entries: [
+        { id: 'en_a', title: 'Note Alpha', project_id: 'pr_a' },
+        { id: 'en_b', title: 'Vidange', project_id: 'pr_b', kind: 'procedure' },
+        { id: 'en_c', title: 'Rinçage', project_id: 'pr_c', kind: 'procedure' },
+      ],
+    });
+    localStorage.setItem('worklogs-show-procedures', '1');
+    render(<App />);
+    const toggle = screen.getByRole('button', { name: 'Procédures' });
+    const choose = async (project: string, title: string) => {
+      fireEvent.click(await within(filters()).findByRole('button', { name: project }));
+      await waitFor(() => expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue(title));
+    };
+    await choose('Alpha', 'Note Alpha');
+    fireEvent.click(toggle);
+
+    await choose('Beta', 'Vidange');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await choose('Gamma', 'Rinçage');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await choose('Alpha', 'Note Alpha');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(localStorage.getItem('worklogs-show-procedures')).toBe('0');
+
+    fireEvent.click(toggle);
+    await choose('Beta', 'Vidange');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await choose('Alpha', 'Note Alpha');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(localStorage.getItem('worklogs-show-procedures')).toBe('1');
+  });
+
   test('une procédure ouverte au centre déplie la colonne Procédures, qui la montre', async () => {
     const user = userEvent.setup();
     seedData(api.db, {

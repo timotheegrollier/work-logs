@@ -110,6 +110,8 @@ export default function App() {
   // Procédures : masqué par défaut pour ne pas rétrécir l'éditeur d'office ;
   // un clic suffit, l'état est retenu comme les autres panneaux.
   const [showProcedures, setShowProcedures] = usePersisted('worklogs-show-procedures', readPanel(false), writePanel);
+  const lastRevealedProcedure = useRef<string | null>(null);
+  const pendingProjectFilter = useRef<string | null>(null);
   // GitHub (§101) : colonne du dépôt du projet choisi, masquée par défaut, desktop seulement.
   const [showGithub, setShowGithub] = usePersisted('worklogs-show-github', readPanel(false), writePanel);
   const [showSettings, setShowSettings] = useState<'general' | 'ai' | null>(null);
@@ -345,7 +347,11 @@ export default function App() {
       setEntry(null);
       setFreshEntry(false);
       setProcedureEdit({ id: '', sequence: 0 });
+    } else if (openSummary?.kind === 'procedure' && !openSummary.archived) {
+      // La procédure peut réapparaître en quittant un fichier partagé ou la vue d'ensemble.
+      lastRevealedProcedure.current = openSummary.id;
     }
+    pendingProjectFilter.current = next;
     setProjectId(next);
     setCategoryId('');
   }, [entry, projectId, sharedPath, state?.entries]);
@@ -386,10 +392,8 @@ export default function App() {
   // Reprise faite une fois (`readSideWidth`) : l'ancienne largeur de la colonne Tâches s'oublie.
   useEffect(() => { localStorage.removeItem(LEGACY_COL_RIGHT); }, []);
 
-  // Une procédure affichée au centre montre d'où elle vient : la colonne Procédures se
-  // déplie, une fois par procédure (la refermer ensuite tient). Archivée, elle n'y est pas.
+  // Une procédure ouverte déplie sa colonne une fois, sauf lors d'un changement de projet.
   const openProcedureId = !sharedPath && entry?.kind === 'procedure' && !entry.archived ? entry.id : null;
-  const lastRevealedProcedure = useRef<string | null>(null);
   useEffect(() => {
     if (!openProcedureId) {
       lastRevealedProcedure.current = null;
@@ -448,7 +452,13 @@ export default function App() {
       // vit dans la liste Tâches (§102) : elle ne vient qu'à défaut d'une note libre.
       const stillThere = selectedRef.current && next.entries.some((e) => e.id === selectedRef.current || (!categoryId && documentRef.current && e.google_document_id === documentRef.current));
       const active = next.entries.filter((e) => !e.archived);
-      if (!stillThere) setSelectedId((active.find((e) => e.kind !== 'procedure' && !e.task) ?? active.find((e) => e.kind !== 'procedure') ?? active[0])?.id ?? null);
+      if (!stillThere) {
+        const first = active.find((e) => e.kind !== 'procedure' && !e.task) ?? active.find((e) => e.kind !== 'procedure') ?? active[0];
+        // La sélection automatique du nouveau projet garde la colonne dans l'état choisi.
+        if (pendingProjectFilter.current === projectId && first?.kind === 'procedure') lastRevealedProcedure.current = first.id;
+        setSelectedId(first?.id ?? null);
+      }
+      if (pendingProjectFilter.current === projectId) pendingProjectFilter.current = null;
     } catch {
       if (!isCurrent() || sequence !== reloadSequence.current) return;
       setError('API injoignable. Lance `npm run dev` dans /home/timo/WorkLogs.');

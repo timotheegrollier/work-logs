@@ -424,6 +424,30 @@ describe('dossier partagé', { timeout: 30_000 }, () => {
     expect(screen.queryByRole('button', { name: /^Ouvrir consignes\.md/ })).not.toBeInTheDocument();
   });
 
+  test('choisir le projet de la procédure derrière un fichier partagé laisse le panneau replié', async () => {
+    seedData(api.db, {
+      projects: [{ id: 'pr_p', name: 'Piscine' }],
+      entries: [
+        { id: 'en_p', title: 'Vidange', project_id: 'pr_p', kind: 'procedure' },
+        { id: 'en_note', title: 'Repères' },
+      ],
+    });
+    localStorage.setItem('worklogs-entry', 'en_p');
+    await write('notes.md', '# Notes');
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue('Vidange'));
+    await openFromTree('notes.md');
+    const toggle = screen.getByRole('button', { name: 'Procédures' });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(within(filters()).getByRole('button', { name: 'Piscine' }));
+    await waitFor(() => expect(screen.getByLabelText('Titre de l’entrée')).toHaveValue('Vidange'));
+    await waitFor(() => expect(within(journal()).queryByText('Repères')).not.toBeInTheDocument());
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(localStorage.getItem('worklogs-show-procedures')).toBe('0');
+  });
+
   test('« Annuler » au changement de projet garde le fichier et le projet', async () => {
     seedData(api.db, { projects: [{ id: 'pr_p', name: 'Piscine' }, { id: 'pr_t', name: 'TSE' }] });
     await write('notes.md', 'v1\n');
