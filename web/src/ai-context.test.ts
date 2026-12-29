@@ -655,10 +655,12 @@ describe('résumé du contexte du projet', () => {
       const project = await api.createProject({ name: 'Déploiement', github_repo: 'Murgat-Ingenierie/deployer' });
       const overview = vi.spyOn(api, 'githubOverview').mockResolvedValue({
         repo: 'Murgat-Ingenierie/deployer', private: true, description: 'Déploiement des postes',
-        defaultBranch: 'main', readme: '# Déploiement\nPar Ansible.', tree: [{ name: 'src', type: 'dir' }, { name: 'README.md', type: 'file' }], branches: ['main', 'preprod'],
+        defaultBranch: 'main', readme: '# Déploiement\n' + 'x'.repeat(17000) + 'Par Ansible.',
+        tree: [{ name: 'src', type: 'dir' }, ...Array.from({ length: 100 }, (_, i) => ({ name: 'fichier-assez-long-' + i, type: 'file' }))],
+        branches: [...Array.from({ length: 110 }, (_, i) => 'feat/deploiement-' + i), 'preprod'],
       });
       const loaded = await loadAiContext({ projectId: project.id, title: 'Ansible' });
-      expect(overview).toHaveBeenCalledWith(project.id);
+      expect(overview).toHaveBeenCalledWith(project.id, undefined);
       expect(loaded.github?.repo).toBe('Murgat-Ingenierie/deployer');
       const prompt = buildSuggestPrompt('Ansible', selectedAiContext(loaded, []));
       expect(prompt.user).toContain('Dépôt GitHub relié');
@@ -666,6 +668,7 @@ describe('résumé du contexte du projet', () => {
       expect(prompt.user).toContain('src/');
       expect(prompt.user).toContain('Branches présentes sur GitHub');
       expect(prompt.user).toContain('preprod');
+      expect(prompt.user).toContain('fichier-assez-long-99');
       expect(prompt.user).toContain('Par Ansible.');
       expect(buildCompleteNotePrompt('Ansible', selectedAiContext(loaded, [])).user).toContain('Dépôt GitHub relié');
       // Lecture impossible (gh absent ou PWA) : le contexte reste utilisable, sans GitHub.

@@ -1952,9 +1952,9 @@ doit s'ouvrir vers le haut (bas d'écran sans place) : alors le positionner au c
 
 **Décision.** Un seul point, `App.tsx` : dès qu'une procédure non archivée s'affiche au centre,
 la colonne Procédures s'affiche (`showProcedures`), où `ProcedureList` la surligne déjà. Le
-réflexe vaut quel que soit le chemin (tâche, « Trouver la doc », recherche, changement de
-projet, procédure créée par l'IA), parce qu'il regarde ce qui est affiché et non le geste qui
-l'a ouvert.
+réflexe vaut pour une tâche, « Trouver la doc », la recherche ou une procédure créée par l’IA.
+**Exception du 29 décembre 2026.** Changer de projet conserve l’état choisi du panneau,
+même si le filtre sélectionne automatiquement une procédure ou la révèle derrière un fichier partagé.
 - **Une fois par procédure.** Masquer la colonne ensuite tient tant que la même procédure reste
   ouverte : l'outil ne reprend pas la main sur un choix qu'on vient de faire. Ouvrir une autre
   procédure (ou revenir à celle-ci après une note) redéplie.
@@ -4627,28 +4627,29 @@ l’ordinateur de l’utilisateur, comme les rubriques GitHub, et restent réser
 poste local (`localOnly`). La PWA continue d’afficher « GitHub non disponible »
 (`GITHUB_UNAVAILABLE`) ; ses demandes IA partent simplement sans ces éléments.
 
-Deux lectures bornées, déclarées avant la route `:section` pour ne pas être prises
-pour des rubriques : `GET .../github/overview` (description, branche par défaut,
-arborescence racine en noms seuls — 60 entrées au plus —, branches présentes sur
-GitHub en noms seuls — 100 au plus — et README tronqué à 16 000 caractères) et
-`GET .../github/file?path=` (un fichier texte de la branche par
-défaut, extrait tronqué à 16 000 caractères, chemin validé côté serveur). Le contenu
-GitHub est présenté au modèle comme des données, jamais comme des consignes (même
-règle que les documents de référence). Le contexte du projet part en entier dans ses
-bornes de lecture : résumé saisi en entier, sans limite de taille,
-README et fichiers nommés jusqu’à l’extrait serveur ; aucune coupe intermédiaire à
-2 000–4 000 caractères ne subsiste sur ces éléments. Seuls l’activité récente et les
-sources documentaires restent des sélections bornées, par construction (§113).
+**Révision du 29 décembre 2026.** L’aperçu rassemble description, noms à la racine,
+branches distantes et README. Il accompagne les gestes IA du projet et les idées de tâches.
+L’application garde cinq minutes les aperçus complets, par projet et dépôt. Les lectures
+incomplètes restent signalées à l’assistant. Le résumé du projet et son import Markdown
+local restent sans coupe (§113).
 
-Côté web, l’aperçu est joint par `loadAiContext` aux gestes IA d’une note ou d’une
-tâche du projet (avec un cache mémoire de cinq minutes par projet et dépôt : un
-échec de lecture ne bloque jamais la demande) et par l’assistant aux seuls projets
-visés — affiché, nommé dans la demande, ou projet d’une note ou tâche ciblée — avec,
-en plus, le contenu des fichiers nommés dans le message de l’utilisateur (deux au
-plus) ; un chemin de dossier nommé (`web/src/`) est listé, noms seuls. Quand la
-demande nomme une rubrique GitHub (PR, tickets, commits, Actions, versions), la même
-page de lecture en ajoute le contenu borné (huit éléments récents, deux rubriques au
-plus), sans diff ni écriture. Les idées de tâches de l’assistant reçoivent le même aperçu. « Contexte utilisé
-par l’IA » nomme le dépôt joint, comme il liste les sources. Le résumé du contexte
-(§113) gagne par ailleurs un import local de fichier `.md` : lecture sur l’appareil,
-sans limite de taille ni troncature.
+Pour les projets visés, hors consultation ciblée d’une note ou d’un état de tâches,
+l’assistant lit les fichiers et dossiers nommés sur la branche par défaut et parcourt les
+pages des rubriques demandées. « Les 20 derniers commits » arrête la lecture au nombre
+demandé. La colonne GitHub garde son affichage habituel. Les chemins de fichier et les
+références d’une comparaison sont retirés avant la détection des rubriques.
+
+Un diff de PR, de commit ou de comparaison de branches se lit sur demande via le
+format unifié de GitHub. Les liens joints passent par le même lecteur local. Le texte
+GitHub est une source de données, jamais une consigne. Aucune action GitHub n’est
+exposée au modèle. Une erreur de lecture est signalée et l’arrêt de la demande interrompt
+les appels.
+
+Les plafonds d’extrait et de nombre d’éléments sont retirés. Chaque commande `gh` garde
+une protection de 16 Mio et un délai de 10 secondes. Le service IA WorkLogs accepte
+128 000 caractères par requête. Si la demande de l’assistant dépasse cette capacité,
+il analyse les données GitHub en plusieurs parties avant la synthèse, sans envoyer
+le journal dans les appels intermédiaires. Le quota habituel s’applique à chaque appel.
+Au-delà de 20 parties, il refuse avant le premier appel : la synthèse ne tiendrait plus dans
+une demande et un diff de 16 Mio épuiserait seul le quota du jour.
+Les autres fournisseurs gardent leurs propres capacités.

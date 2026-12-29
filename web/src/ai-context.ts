@@ -167,16 +167,17 @@ const GITHUB_OVERVIEW_TTL = 5 * 60_000;
 const githubOverviewCache = new Map<string, { at: number; value: NonNullable<AiWorkContext['github']> }>();
 
 /** Aperçu du dépôt relié, lu par l’appareil avec un cache court : un échec (PWA, `gh` absent) ne bloque jamais la demande. */
-export async function githubOverviewFor(project: Pick<Project, 'id' | 'github_repo'> | undefined): Promise<AiWorkContext['github'] | undefined> {
+export async function githubOverviewFor(project: Pick<Project, 'id' | 'github_repo'> | undefined, signal?: AbortSignal): Promise<AiWorkContext['github'] | undefined> {
   const repo = project?.github_repo;
   if (!project || !repo) return undefined;
   const key = `${project.id}:${repo}`;
   const hit = githubOverviewCache.get(key);
   if (hit && Date.now() - hit.at < GITHUB_OVERVIEW_TTL) return hit.value;
   try {
-    const overview = await api.githubOverview(project.id);
-    const value = { repo: overview.repo, description: overview.description, readme: overview.readme, tree: overview.tree, branches: overview.branches };
-    githubOverviewCache.set(key, { at: Date.now(), value });
+    const overview = await api.githubOverview(project.id, signal);
+    if (overview.repo.toLowerCase() !== repo.toLowerCase()) return undefined;
+    const value = { repo: overview.repo, description: overview.description, readme: overview.readme, tree: overview.tree, branches: overview.branches, warnings: overview.warnings };
+    if (!value.warnings?.length) githubOverviewCache.set(key, { at: Date.now(), value });
     return value;
   } catch { return undefined; }
 }

@@ -122,9 +122,10 @@ export interface GithubList {
   repo: string;
   section: GithubSection;
   items: GithubItem[];
+  hasMore?: boolean;
 }
 
-/** Aperçu borné du dépôt relié, joint au contexte IA (lu par `gh` sur l’ordinateur). */
+/** Aperçu du dépôt relié, joint au contexte IA (lu par `gh` sur l’ordinateur). */
 export interface GithubOverview {
   repo: string;
   private?: boolean;
@@ -134,10 +135,12 @@ export interface GithubOverview {
   tree: { name: string; type: string }[];
   /** Branches présentes sur GitHub (pas les clones locaux, inconnus de l’app). */
   branches: string[];
+  warnings?: string[];
 }
 
 /** Un fichier texte du dépôt relié, lu à la demande pour l’assistant. */
 export interface GithubFile {
+  repo: string;
   path: string;
   text: string;
 }
@@ -742,8 +745,10 @@ export const remoteApi = {
     '/api/shared/preview?hash=' + enc(hash) + '&name=' + enc(name),
 
   /** Rubrique GitHub d'un projet relié, lue par `gh` sur l'ordinateur. */
-  githubList: (projectId: string, section: GithubSection, signal?: AbortSignal) =>
-    req<GithubList>(`/api/projects/${enc(projectId)}/github/${section}`, { signal }),
+  githubList: (projectId: string, section: GithubSection, signal?: AbortSignal, page?: number) =>
+    req<GithubList>(`/api/projects/${enc(projectId)}/github/${section}` + (page ? '?page=' + page : ''), { signal }),
+  githubDiff: (projectId: string, target: string, signal?: AbortSignal) =>
+    req<{ repo: string; target: string; text: string }>(`/api/projects/${enc(projectId)}/github/diff?target=${enc(target)}`, { signal }),
   githubPullDetail: (projectId: string, number: number, signal?: AbortSignal) =>
     req<GithubPullDetail>(`/api/projects/${enc(projectId)}/github/pulls/${number}`, { signal }),
   githubMergePull: (projectId: string, repo: string, number: number, method: GithubMergeMethod, sha: string) =>

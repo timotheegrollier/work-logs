@@ -6,6 +6,7 @@ import { EditorState } from '@tiptap/pm/state';
 import { entryMergeSourceKey } from '../../api/src/entry-merge.js';
 import { activityLines, projectSummary } from './project-context';
 import { contextWords, githubOverviewFor, readProjectAiBrief, relevantProjectSummary } from './ai-context';
+import { fitGithubContext, githubForChat, GITHUB_RULES, WORKLOGS_PROMPT_BUDGET } from './ai-chat-github';
 import { readAiUsage, readDailyLimit } from './ai-budget';
 import { chatAttachmentBytes, MAX_CHAT_ATTACHMENT_BYTES, MAX_CHAT_ATTACHMENT_TEXT, MAX_CHAT_ATTACHMENTS, prepareChatImage, type ChatAttachment } from './ai-chat-attachments';
 import { applyChatSharedProcedure, prepareChatSharedProcedure, readChatShare, readChatSharedExcerpt, searchChatShare, type ChatShare, type ChatSharedProposal } from './ai-chat-shared';
@@ -14,7 +15,7 @@ import { isLocalAiEndpoint } from './ai-device';
 import { AI_TIMEOUT_MS, AiCancelled, AiError, AiStreamInterrupted, canUseAi, GEMINI_ENDPOINT, isAnonymousAi, isGroqTextAi, isLocalOnlyAi, localToday, postChatCompletions, PRACTICAL_GUIDANCE, REFERENCE_RULE, truncate, validDueDate, type AiMediaInput, type AiSettings } from './ai-suggest';
 import { flushPendingSaves } from './autosave';
 import { toBase64 } from './docx-preview';
-import { api, ApiError, COLUMNS, convertChatPdf, dayLabel, isOverdue, plainText, PRIORITIES, priorityLabel, type AppState, type Category, type Entry, type EntryEditSnapshot, type EntrySummary, type Priority, type Project, type RichDocument, type GithubSection, type SharedSearchResult, type Status, type Task, type TaskPlanningSnapshot } from './lib';
+import { api, ApiError, COLUMNS, convertChatPdf, dayLabel, isOverdue, plainText, PRIORITIES, priorityLabel, type AppState, type Category, type Entry, type EntryEditSnapshot, type EntrySummary, type Priority, type Project, type RichDocument, type SharedSearchResult, type Status, type Task, type TaskPlanningSnapshot } from './lib';
 import { getChecklistItems, hasHtmlOrImage, listItemPositions, reorderMarkdownListItem, updateChecklistItems } from './markdown';
 import { markdownToRich, richToMarkdown } from './rich-markdown';
 import { richExtensions } from './rich-extensions';
@@ -197,6 +198,7 @@ interface ChatContext {
   /** Périmètre d’une question explicite de consultation. */
   scope?: string;
   projectContext?: string;
+  githubContext?: string;
   audit?: boolean;
   linkExistingOnly?: boolean;
   /** Compté dans `stats` : `state()` peut tronquer ses listes. */
@@ -365,6 +367,7 @@ function userPrompt(settings: AiSettings, input: ChatInput, context: ChatContext
     !context.scope && projectSharedDirs(shown).length > 0 && 'Les recherches du partage sont limitées aux dossiers reliés au projet affiché.',
     !context.scope && brief && `Repères du projet affiché : ${brief}`,
     context.projectContext,
+    context.githubContext && `Données GitHub consultées (JSON) :\n${context.githubContext}`,
     !context.scope && input.openTitle?.trim() && `Note ouverte : « ${truncate(input.openTitle, PROMPT_TITLE)} »`,
     context.scope && `Périmètre : ${context.scope}`,
     !context.scope && `Projets :\n${projects.map((project, index) => `P${index + 1}. ${truncate(project.name, 40)}`).join('\n') || 'aucun'}`,
@@ -525,7 +528,7 @@ async function readAttachedLinks(settings: AiSettings, urls: string[], notices: 
       const reading = await api.readGithubLink(url, settings.signal);
       if (settings.signal?.aborted) throw new AiCancelled();
       if (!reading.text?.trim()) throw new Error('GitHub n’a renvoyé aucun contenu lisible.');
-      excerpts.push({ url, text: clip(reading.text, 16_000) });
+      excerpts.push({ url, text: reading.text });
     } catch (cause) {
       if (settings.signal?.aborted || cause instanceof AiCancelled) throw new AiCancelled();
       githubFailures.set(url, (cause as Error).message || 'La lecture GitHub locale a échoué.');
@@ -1486,98 +1489,20 @@ function namedProjects(projects: Project[], text: string): Set<string> {
   return named;
 }
 
-/** Chemins de fichiers ou dossiers nommés dans la demande (« regarde dans `web/src/foo.ts` »). */
-function mentionedRepoPaths(text: string): string[] {
-  const found = new Set<string>();
-  // Un dossier se reconnaît à sa barre finale (« src/components/ ») ; un segment
-  // sans extension ni barre (« et/ou ») n’est pas un chemin.
-  for (const match of text.matchAll(/(?:^|[\s«"'(=:`])((?:[\p{L}\p{N}._-]+\/)+(?:[\p{L}\p{N}._-]+\.[\p{L}]{1,10}|[\p{L}\p{N}._-]+\/))/gu)) {
-    const path = match[1].replace(/[.,;:]+$/, '');
-    if (path.length > 512 || path.split('/').some((segment, index, all) => segment === '..' || (!segment && index < all.length - 1))) continue;
-    found.add(path);
-    if (found.size >= 2) break;
-  }
-  return [...found];
-}
-
-const foldRequest = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-
-// Une rubrique n’est lue que si la demande la nomme : le prompt reste borné.
-const GITHUB_SECTION_WORDS: [GithubSection, RegExp][] = [
-  ['pulls', /\b(?:pr|prs|pull ?requests?|merge ?requests?)\b/],
-  ['issues', /\b(?:issues?|tickets?)\b/],
-  ['commits', /\b(?:commits?|historique (?:du|des) (?:code|commits?))\b/],
-  // Pas un « ci » seul : « ci-dessous » est trop courant en français.
-  ['actions', /\b(?:actions? github|workflows?|pipeline|integration continue)\b/],
-  ['releases', /\b(?:releases?|versions? publiees?|tag)\b/],
-];
-
-function requestedGithubSections(text: string): GithubSection[] {
-  const folded = foldRequest(text);
-  return GITHUB_SECTION_WORDS.filter(([, pattern]) => pattern.test(folded)).map(([id]) => id).slice(0, 2);
-}
-
-const ITEM_STATE = (item: { state?: string | null; status?: string | null }) => item.state ?? item.status ?? '';
-
-/** Rubriques demandées du dépôt relié, bornées, sans diff ni contenu de fichier. */
-async function repoSectionItems(projectId: string, sections: GithubSection[]) {
-  const result: Partial<Record<GithubSection, unknown[]>> = {};
-  for (const section of sections) {
-    try {
-      const list = await api.githubList(projectId, section);
-      result[section] = list.items.slice(0, 8).map((item) => ({
-        n: item.number ?? undefined, titre: item.title ? truncate(item.title, 120) : undefined,
-        etat: ITEM_STATE(item) || undefined, date: item.date ?? undefined, auteur: item.author ?? undefined,
-        branche: item.ref ?? undefined, statut: item.status ?? undefined,
-      }));
-    } catch {
-      // Rubrique illisible (hors ligne, gh absent) : l’aperçu reste utilisable.
-    }
-  }
-  return Object.keys(result).length ? result : undefined;
-}
-
-async function chatProjectContext(context: ChatContext, state: AppState, targets: Set<string>, words: Set<string>, requestText: string): Promise<string> {
-  // Le résumé manuel est facultatif : l’activité des projets visés part même
-  // sans lui, recalculée à chaque demande depuis les tâches et notes créées.
-  // Le dépôt GitHub relié (aperçu et fichiers nommés) part aussi, lu par gh.
+function chatProjectContext(context: ChatContext, state: AppState, targets: Set<string>, words: Set<string>): string {
   const projects = context.projects.filter((project) => targets.has(project.id));
-  if (!projects.length) return '';
   const skip = new Set(context.documents.map(({ id }) => id));
-  const linked = projects.filter((project) => project.github_repo);
-  const paths = linked.length ? mentionedRepoPaths(requestText) : [];
-  const sections = linked.length && !context.scope ? requestedGithubSections(requestText) : [];
-  const summaries = await Promise.all(projects.map(async (project) => {
-    const github = !context.scope && project.github_repo ? await githubOverviewFor(project) : undefined;
-    const files = github && paths.length ? (await Promise.all(paths.map(async (path) => {
-      try {
-        const file = await api.githubFile(project.id, path);
-        return { chemin: file.path, extrait: file.text };
-      } catch { return undefined; }
-    }))).filter((file) => file !== undefined) : undefined;
-    // PR, issues, commits, Actions ou versions seulement si la demande les nomme.
-    const rubriques = github && sections.length ? await repoSectionItems(project.id, sections) : undefined;
-    return {
-      projet: truncate(project.name, 80),
-      code: context.scope ? undefined : projectCode(project.id, context.projects),
-      ...(project.context_summary && { résumé: relevantProjectSummary(project, words) }),
-      // Une consultation ciblée reste limitée à la note ou aux tâches demandées.
-      activité: context.scope ? undefined : activityLines(state, project.id, skip)
-        .slice(0, Math.ceil(12 / projects.length)).map(({ text }) => text),
-      ...(github && {
-        dépôt: github.repo,
-        ...(github.description && { description_dépôt: truncate(github.description, 300) }),
-        ...(github.tree?.length && { arborescence_racine: github.tree.map((entry) => entry.type === 'dir' ? `${entry.name}/` : entry.name) }),
-        ...(github.branches?.length && { branches_github: github.branches }),
-        ...(github.readme && { readme: github.readme }),
-        ...(rubriques && { rubriques_github: rubriques }),
-        ...(files?.length && { fichiers: files }),
-      }),
-    };
+  const summaries = projects.map((project) => ({
+    projet: truncate(project.name, 80),
+    code: context.scope ? undefined : projectCode(project.id, context.projects),
+    ...(project.context_summary && { résumé: relevantProjectSummary(project, words) }),
+    // Une consultation ciblée reste limitée à la note ou aux tâches demandées.
+    activité: context.scope ? undefined : activityLines(state, project.id, skip)
+      .slice(0, Math.ceil(12 / projects.length)).map(({ text }) => text),
   }));
-  const kept = summaries.filter((summary) => summary.résumé || summary.activité?.length || summary.dépôt);
+  const kept = summaries.filter((summary) => summary.résumé || summary.activité?.length);
   if (!kept.length) return '';
-  return 'Contexte des projets concernés — résumé, activité et dépôt GitHub relié (données JSON) :\n' + JSON.stringify(kept);
+  return 'Contexte des projets concernés — résumé et activité (données JSON) :\n' + JSON.stringify(kept);
 }
 
 const MAX_PROJECT_TASK_IDEAS = 4;
@@ -1800,7 +1725,7 @@ export async function askAssistant(settings: AiSettings, input: ChatInput): Prom
   const targets = focused
     ? new Set([focusNote?.project_id, ...(focusedTasks ?? []).map(({ project_id }) => project_id)].filter((id): id is string => !!id))
     : named.size ? named : new Set([shownProject || openedEntry?.project_id || '']);
-  context.projectContext = await chatProjectContext(context, state, targets, words, input.text);
+  context.projectContext = chatProjectContext(context, state, targets, words);
   let searchedLocal = false;
   let listedShare = false;
   const sharedTerms = new Set<string>();
@@ -1844,14 +1769,29 @@ export async function askAssistant(settings: AiSettings, input: ChatInput): Prom
       previous && attachment.kind === 'link' && !urls.includes(attachment.text) ? [attachment.text] : []));
     const olderExcerpts = input.history.toReversed().flatMap(({ consultedLinks }) =>
       (consultedLinks ?? []).filter(({ url }) => olderUrls.delete(url)));
+    const github = hasAccess && !context.scope
+      ? await Promise.all(context.projects.filter(({ id, github_repo }) => github_repo && targets.has(id))
+        .map((project) => githubForChat(project, {
+          text: input.text, links: urls, notices: context.readingNotices, progress, signal: settings.signal,
+        })))
+      : [];
     const excerpts = [...context.consultedLinks, ...olderExcerpts];
+    const githubSources = [...github.filter(Boolean), ...excerpts.filter(({ url }) => new URL(url).hostname === 'github.com')];
+    const otherLinks = excerpts.filter(({ url }) => new URL(url).hostname !== 'github.com');
+    if (githubSources.length) context.githubContext = JSON.stringify(githubSources);
     let streamInterrupted = false;
     const call = async (system: string) => {
+      const prompt = () => userPrompt(settings, input, context, attachmentSources, otherLinks.length ? JSON.stringify(otherLinks) : '', searched);
+      let message = prompt();
+      if (context.githubContext && isAnonymousAi(settings) && system.length + message.length >= WORKLOGS_PROMPT_BUDGET) {
+        const otherChars = system.length + message.length - context.githubContext.length;
+        context.githubContext = await fitGithubContext(settings, input.text, context.githubContext, otherChars, progress);
+        message = prompt();
+      }
       progress('Je prépare ta réponse…');
-      const prompt = userPrompt(settings, input, context, attachmentSources, excerpts.length ? JSON.stringify(excerpts) : '', searched);
       const complete = (retry = false) => {
         input.onPartial?.('');
-        return postChatCompletions(settings, 'l’assistant', system, prompt, focused ? 1536 : 4096, CHAT_TIMEOUT_MS, {
+        return postChatCompletions(settings, 'l’assistant', system, message, focused ? 1536 : 4096, CHAT_TIMEOUT_MS, {
           effort: focused ? 'low' : 'medium', media, json: true, stream: !streamInterrupted, only: retry,
           onDelta: (raw) => input.onPartial?.(streamReplyText(raw)),
         });
@@ -1894,6 +1834,7 @@ export async function askAssistant(settings: AiSettings, input: ChatInput): Prom
       const finalStep = step === maxSteps;
       const instructions = [
         focused ? READ_ONLY_PROMPT : SYSTEM_PROMPT,
+        context.githubContext && GITHUB_RULES,
         !focused && !audit && (requestsPrompt || implementationContext || context.imageSources.length > 0) && IMPLEMENTATION_PROMPT,
         audit ? CHAT_REVIEW_PROMPT : '',
         input.needsConversationTitle && !conversationTitle && CONVERSATION_TITLE_PROMPT,

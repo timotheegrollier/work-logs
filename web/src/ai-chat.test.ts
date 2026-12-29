@@ -2603,14 +2603,14 @@ describe('résumés de projets dans l’assistant', () => {
       repo: 'Murgat-Ingenierie/deployer', private: true, description: 'Déploiement des postes',
       defaultBranch: 'main', readme: 'Déploiement Ansible des postes.', tree: [{ name: 'src', type: 'dir' }], branches: ['main', 'preprod'],
     });
-    const file = vi.spyOn(api, 'githubFile').mockResolvedValue({ path: 'src/app.js', text: 'const reponse = 42;' });
+    const file = vi.spyOn(api, 'githubFile').mockResolvedValue({ repo: 'Murgat-Ingenierie/deployer', path: 'src/app.js', text: 'const reponse = 42;' });
     const calls = stubAi(json({ reply: 'Vu.' }), json({ reply: 'Voici.', actions: [] }), json({ reply: 'main et preprod.' }));
     await ask({ text: 'Regarde dans src/app.js pourquoi le déploiement casse, projet MM.', projectId: 'mm-id' });
     expect(user(calls[0])).toContain('Murgat-Ingenierie/deployer');
     expect(user(calls[0])).toContain('Déploiement Ansible des postes.');
     expect(user(calls[0])).toContain('src/');
     expect(user(calls[0])).toContain('const reponse = 42;');
-    expect(file).toHaveBeenCalledWith('mm-id', 'src/app.js');
+    expect(file).toHaveBeenCalledWith('mm-id', 'src/app.js', undefined);
     expect(user(calls[0])).not.toContain('Autre/depot');
     await ask({ text: PROJECT_TASK_IDEAS_PROMPT, projectId: 'mm-id' });
     expect(user(calls[1])).toContain('Murgat-Ingenierie/deployer');
@@ -2640,7 +2640,7 @@ describe('résumés de projets dans l’assistant', () => {
       ] });
     const calls = stubAi(json({ reply: 'Vu.' }), json({ reply: 'Vu.' }));
     await ask({ text: 'Montre-moi les pull requests et les issues du projet MM.', projectId: 'mm-id' });
-    expect(list.mock.calls).toEqual([['mm-id', 'pulls'], ['mm-id', 'issues']]);
+    expect(list.mock.calls).toEqual([['mm-id', 'pulls', undefined, 1], ['mm-id', 'issues', undefined, 1]]);
     expect(user(calls[0])).toContain('Corriger la facture d’acompte');
     expect(user(calls[0])).toContain('Acompte négatif sur la facture');
     expect(user(calls[0])).toContain('preprod');
@@ -2648,6 +2648,160 @@ describe('résumés de projets dans l’assistant', () => {
     // Sans mot de rubrique, aucune lecture supplémentaire n’est faite.
     await ask({ text: 'Que reste-t-il à faire sur le projet MM ?', projectId: 'mm-id' });
     expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  test('consulte tous les chemins et toutes les rubriques nommées, y compris les pages suivantes', async () => {
+    const repo = 'test/long';
+    mockState({ projects: [{ ...project('large', 'Grand projet'), github_repo: repo }] });
+    vi.spyOn(api, 'githubOverview').mockResolvedValue({
+      repo, defaultBranch: 'main', description: null, readme: null, branches: [],
+      tree: [{ name: 'package.json', type: 'file' }, { name: 'web', type: 'dir' }],
+    });
+    const files = vi.spyOn(api, 'githubFile').mockImplementation(async (_id, path) => ({ repo, path, text: 'Lu ' + path }));
+    const list = vi.spyOn(api, 'githubList').mockImplementation(async (_id, section, _signal, page) => ({
+      repo, section, hasMore: page === 1,
+      items: Array.from({ length: 10 }, (_, n) => ({
+        id: page + '-' + n, number: n, state: null, author: null, date: null, ref: null, url: null,
+        title: section + '-' + page + '-' + n + '-' + 'x'.repeat(130) + ' fin du titre',
+      })),
+    }));
+    const calls = stubAi();
+    await ask({ text: 'Lis package.json, web/, web/src/lib.ts et api/test/app.test.js, puis web/src/lib.ts. Liste les PR, tickets, commits, GitHub Actions et releases.', projectId: 'large' });
+    expect(files.mock.calls.map(([, path]) => path)).toEqual(['package.json', 'web/', 'web/src/lib.ts', 'api/test/app.test.js']);
+    expect(list).toHaveBeenCalledTimes(10);
+    for (const section of ['pulls', 'issues', 'actions', 'releases', 'commits']) {
+      expect(user(calls[0])).toContain(section + '-2-9-');
+    }
+    expect(user(calls[0])).toContain('fin du titre');
+    expect(user(calls[0])).toContain('Lu api/test/app.test.js');
+  });
+
+  test('analyse les diffs demandés sans envoyer tout l’historique ni suivre de lien vers un autre dépôt', async () => {
+    const repo = 'test/code';
+    mockState({ projects: [{ ...project('revue', 'Revue'), github_repo: repo }, { ...project('autre', 'Autre'), github_repo: 'other/code' }] });
+    vi.spyOn(api, 'githubOverview').mockResolvedValue({
+      repo, defaultBranch: 'main', description: null, readme: null, branches: ['main', 'feat/test'], tree: [],
+    });
+    const diff = vi.spyOn(api, 'githubDiff').mockImplementation(async (_id, target) => ({
+      repo, target, text: 'diff --git a/app.ts b/app.ts\n-ancien\n+' + 'x'.repeat(16500) + ' fin ' + target,
+    }));
+    const list = vi.spyOn(api, 'githubList');
+    const file = vi.spyOn(api, 'githubFile');
+    const calls = stubAi();
+    await ask({ text: 'Analyse les diffs de la PR #42, du commit 7fb412c et de main...feat/test. Voir aussi https://github.com/other/code/pull/5.', projectId: 'revue' });
+    expect(diff.mock.calls.map(([id, target]) => [id, target])).toEqual([
+      ['revue', 'pull/42'], ['revue', 'commit/7fb412c'], ['revue', 'compare/main...feat/test'],
+    ]);
+    for (const target of ['pull/42', 'commit/7fb412c', 'compare/main...feat/test']) expect(user(calls[0])).toContain('fin ' + target);
+    expect(system(calls[0])).toMatch(/diff/i);
+    expect(system(calls[0])).not.toContain('ancien');
+    await ask({ text: 'Compare main et feat/test', projectId: 'revue' });
+    expect(user(calls[1])).toContain('fin compare/main...feat/test');
+    await ask({ text: 'Analyse https://github.com/test/code/pull/9/files', projectId: 'revue' });
+    expect(user(calls[2])).toContain('fin pull/9');
+    expect(file).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  test('distingue fichiers, branches et rubriques, et ignore le contenu d’un dépôt relié entre-temps', async () => {
+    const repo = 'test/ci';
+    const projectId = 'ciblage';
+    mockState({ projects: [{ ...project(projectId, 'Intégration'), github_repo: repo }] });
+    vi.spyOn(api, 'githubOverview').mockResolvedValue({
+      repo, defaultBranch: 'main', description: null, readme: null, branches: ['main', 'feat/commits'],
+      tree: [{ name: 'README.md', type: 'file' }, { name: 'package.json', type: 'file' }],
+    });
+    const file = vi.spyOn(api, 'githubFile').mockImplementation(async (_id, path) => ({
+      repo: path === 'README.md' ? 'test/autre' : repo, path, text: 'contenu lu dans ' + path,
+    }));
+    const list = vi.spyOn(api, 'githubList');
+    const diff = vi.spyOn(api, 'githubDiff').mockImplementation(async (_id, target) => ({ repo, target, text: 'diff --git a/test b/test' }));
+    const calls = stubAi();
+    await ask({ text: 'Compare Alpha et Beta. Lis .github/workflows/ci.yml', projectId });
+    expect(diff).not.toHaveBeenCalled();
+    expect(user(calls[0])).toContain('contenu lu dans .github/workflows/ci.yml');
+    const result = await ask({ text: 'Compare package.json et README.md', projectId });
+    expect(result.notice).toContain('dépôt lié au projet a changé');
+    expect(user(calls[1])).toContain('contenu lu dans package.json');
+    expect(user(calls[1])).not.toContain('contenu lu dans README.md');
+    expect(diff).not.toHaveBeenCalled();
+    await ask({ text: 'Compare les branches main et feat/commits', projectId });
+    expect(diff.mock.calls[0][1]).toBe('compare/main...feat/commits');
+    expect(file).toHaveBeenCalledTimes(3);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  test('une PR jointe et deux PR nommées ne déclenchent pas une lecture générale des PR', async () => {
+    const projectId = 'pr-jointe';
+    const repo = 'test/liens';
+    mockState({ projects: [{ ...project(projectId, 'Projet'), github_repo: repo }] });
+    vi.spyOn(api, 'githubOverview').mockResolvedValue({ repo, defaultBranch: 'main', description: null, readme: null, branches: [], tree: [] });
+    const list = vi.spyOn(api, 'githubList');
+    const diff = vi.spyOn(api, 'githubDiff').mockImplementation(async (_id, target) => ({ repo, target, text: 'diff --git a/test b/test ' + target }));
+    const link = createChatLink('https://github.com/test/autre/pull/42/files');
+    vi.spyOn(api, 'readGithubLink').mockResolvedValue({ private: false, url: link.text!, text: 'diff --git a/a b/a\n+correctif' });
+    const calls = stubAi();
+    await ask({ text: 'Analyse cette PR', attachments: [link], projectId });
+    expect(user(calls[0])).toContain('+correctif');
+    expect(diff).not.toHaveBeenCalled();
+    await ask({ text: 'Analyse les PR #12 et #13', projectId });
+    expect(diff.mock.calls.map(([, target]) => target)).toEqual(['pull/12', 'pull/13']);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  test('retrouve le dernier commit et signale un diff illisible sans inventer de contenu', async () => {
+    const repo = 'test/dernier';
+    mockState({ projects: [{ ...project('dernier', 'Déploiement'), github_repo: repo }] });
+    vi.spyOn(api, 'githubOverview').mockResolvedValue({ repo, defaultBranch: 'main', description: null, readme: null, branches: [], tree: [] });
+    const list = vi.spyOn(api, 'githubList').mockResolvedValue({ repo, section: 'commits', hasMore: true, items: [
+      { id: 'abcdef1', sha: 'abcdef1', number: null, title: 'Version de test', state: null, author: null, date: null, ref: null, url: null },
+    ] });
+    const diff = vi.spyOn(api, 'githubDiff').mockRejectedValue(new Error('Sortie confidentielle'));
+    const calls = stubAi();
+    const answer = await ask({ text: 'Analyse le diff du dernier commit', projectId: 'dernier' });
+    expect(list).toHaveBeenCalledOnce();
+    expect(diff.mock.calls[0][1]).toBe('commit/abcdef1');
+    expect(answer.notice).toMatch(/diff.*abcdef1/i);
+    expect(user(calls[0])).toContain(answer.notice);
+    expect(user(calls[0])).not.toContain('Sortie confidentielle');
+  });
+
+  test('annuler pendant la lecture du diff arrête la demande avant l’envoi', async () => {
+    const repo = 'test/annulation';
+    mockState({ projects: [{ ...project('annuler', 'Annulation'), github_repo: repo }] });
+    vi.spyOn(api, 'githubOverview').mockResolvedValue({ repo, defaultBranch: 'main', description: null, readme: null, branches: [], tree: [] });
+    const controller = new AbortController();
+    const diff = vi.spyOn(api, 'githubDiff').mockImplementation(async () => { controller.abort(); throw new Error('Annulée'); });
+    const calls = stubAi();
+    await expect(ask({ text: 'Relis la pull request 17', projectId: 'annuler' }, { ...settings, signal: controller.signal })).rejects.toBeInstanceOf(AiCancelled);
+    expect(diff).toHaveBeenCalledWith('annuler', 'pull/17', controller.signal);
+    expect(calls).toHaveLength(0);
+  });
+
+  test('la lecture d’un gros diff joint au service WorkLogs couvre chaque partie avant la synthèse', async () => {
+    mockState();
+    const attachment = createChatLink('https://github.com/test/code/commit/abcdef1');
+    const text = 'diff --git a/test.ts b/test.ts\n+début du patch\n' + '+ligne\n'.repeat(19000) + '+fin du patch';
+    vi.spyOn(api, 'readGithubLink').mockResolvedValue({ url: attachment.text!, text, private: true });
+    const calls = stubAi('Constat sur le début', 'Constat sur la fin', json({ reply: 'Synthèse.' }));
+    const answer = await ask({ text: 'Relis le diff joint', attachments: [attachment] }, keyless);
+    expect(calls).toHaveLength(3);
+    for (const call of calls) expect(system(call).length + user(call).length).toBeLessThanOrEqual(128_000);
+    expect(user(calls[0])).toContain('début du patch');
+    expect(user(calls[1])).toContain('fin du patch');
+    expect(user(calls[2])).toContain('Constat sur le début');
+    expect(user(calls[2])).toContain('Constat sur la fin');
+    expect(answer.reply).toBe('Synthèse.');
+  });
+
+  test('un diff démesuré est refusé avant tout appel au service WorkLogs', async () => {
+    mockState();
+    const attachment = createChatLink('https://github.com/test/code/commit/abcdef1');
+    vi.spyOn(api, 'readGithubLink').mockResolvedValue({ url: attachment.text!, text: 'x'.repeat(21 * 96_000), private: true });
+    const calls = stubAi();
+    const answer = await ask({ text: 'Relis le diff joint', attachments: [attachment] }, keyless);
+    expect(answer.notice).toMatch(/trop long/);
+    expect(calls).toHaveLength(0);
   });
 
   test('les idées de tâches combinent texte manuel, repères locaux et décisions récentes du projet choisi', async () => {

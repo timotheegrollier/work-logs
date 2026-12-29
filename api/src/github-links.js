@@ -12,16 +12,34 @@ function execute(file, args, options, input) {
   }
   return execution;
 }
-const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
-const MAX_FILE_BYTES = 128 * 1024;
-const MAX_EXCERPT = 16_000;
-const MAX_LISTED = 60;
+// Garde-fou du processus gh. Au-delà, l’appel échoue explicitement, sans extrait partiel.
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+const PAGE_SIZE = 100;
 const error = (status, code, message) => Object.assign(new Error(message), { status, code });
 // `code` vaut aussi le code de sortie (un nombre) quand `gh` échoue.
 export const isGithubError = (cause) => typeof cause?.code === 'string' && cause.code.startsWith('GITHUB_');
-const invalidUrl = () => error(400, 'GITHUB_INVALID_URL', 'Saisis un lien https://github.com vers un dépôt, un dossier ou un fichier.');
+const invalidUrl = () => error(400, 'GITHUB_INVALID_URL', 'Saisis un lien https://github.com vers un dépôt, un dossier, un fichier, une PR, un commit ou une comparaison.');
 const clip = (text, max) => text.length > max ? text.slice(0, max - 20) + '\n[Extrait tronqué.]' : text;
 const encodePath = (value) => value.split('/').map(encodeURIComponent).join('/');
+
+const validNumber = (value) => ['string', 'number'].includes(typeof value) && /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 2_147_483_647;
+function validRef(ref) {
+  return !ref.includes('..') && !ref.endsWith('.') && !ref.startsWith('-')
+    && ref.split('/').every((part) => /^[\p{L}\p{N}_+-][\p{L}\p{N}_.+-]*$/u.test(part) && !part.endsWith('.lock'));
+}
+
+// Chaque référence est un paramètre, même quand son nom contient des /.
+function diffPath(target) {
+  if (typeof target === 'string') {
+    if (target.startsWith('pull/') && validNumber(target.slice(5))) return 'pulls/' + target.slice(5);
+    if (/^commit\/[a-f\d]{7,40}$/i.test(target)) return 'commits/' + target.slice(7);
+    if (target.startsWith('compare/')) {
+      const refs = target.slice(8).split('...');
+      if (refs.length === 2 && refs.every(validRef)) return 'compare/' + refs.map(encodeURIComponent).join('...');
+    }
+  }
+  throw error(400, 'GITHUB_INVALID_DIFF', 'GitHub : indique une PR, un identifiant de commit ou une comparaison base...branche.');
+}
 
 function sourceUrl(value) {
   if (typeof value !== 'string' || value.length > 2000 || /[\u0000-\u0020\u007f\\]/.test(value)) throw invalidUrl();
@@ -36,8 +54,13 @@ function sourceUrl(value) {
   if (!/^[a-z\d](?:[a-z\d-]{0,38})$/i.test(owner ?? '') || !/^[\w.-]{1,100}$/.test(repo ?? '') || /^\.+$/.test(repo)
     || parts.some((part) => !part || part.split('/').some((segment) => !segment || segment === '.' || segment === '..')
       || /[\u0000-\u001f\u007f?#\\]/.test(part))) throw invalidUrl();
+  if (['pull', 'commit', 'compare'].includes(kind)) {
+    if (kind === 'pull' && suffix.length === 2 && suffix[1] === 'files') suffix.pop();
+    const target = [kind, ...suffix].join('/');
+    return { url: url.href, owner, repo, target, diff: diffPath(target) };
+  }
   if (kind && !['tree', 'blob'].includes(kind)) {
-    throw error(400, 'GITHUB_UNSUPPORTED_URL', 'Ce lien GitHub doit désigner un dépôt, un dossier (tree) ou un fichier (blob).');
+    throw error(400, 'GITHUB_UNSUPPORTED_URL', 'Ce lien GitHub doit désigner un dépôt, un dossier, un fichier, une PR, un commit ou une comparaison.');
   }
   if ((kind && !suffix.length) || (kind === 'blob' && suffix.length < 2)) throw invalidUrl();
   return { url: url.href, owner, repo, kind, suffix };
@@ -85,15 +108,7 @@ function writeCommandError(cause, operation) {
   return common;
 }
 
-function fileText(file) {
-  if (!file || file.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string') {
-    throw error(415, 'GITHUB_UNREADABLE', 'GitHub : ce contenu ne peut pas être lu comme un fichier texte.');
-  }
-  if (file.size > MAX_FILE_BYTES || file.content.length > Math.ceil(MAX_FILE_BYTES * 4 / 3) + 4000) {
-    throw error(413, 'GITHUB_TOO_LARGE', 'GitHub : seuls les fichiers texte de 128 Kio au plus peuvent être lus.');
-  }
-  const bytes = Buffer.from(file.content, 'base64');
-  if (bytes.length > MAX_FILE_BYTES) throw error(413, 'GITHUB_TOO_LARGE', 'GitHub : seuls les fichiers texte de 128 Kio au plus peuvent être lus.');
+function decodeText(bytes) {
   let text;
   try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
   catch { throw error(415, 'GITHUB_UNREADABLE', 'GitHub : ce fichier doit contenir du texte UTF-8.'); }
@@ -101,35 +116,61 @@ function fileText(file) {
   return text;
 }
 
-function directoryText(items, path) {
+// L’API Contents s’arrête à 1 000 entrées. Dans ce cas, lire ce seul dossier
+// avec Git Trees (référence « branche:chemin »), sans descendre dans ses enfants.
+async function contents(get, base, ref, path = '', readme = false) {
+  const endpoint = base + (readme ? '/readme' : '/contents') + (path ? '/' + encodePath(path) : '')
+    + (ref ? '?ref=' + encodeURIComponent(ref) : '');
+  const file = await get(endpoint);
+  if (Array.isArray(file)) {
+    if (file.length < 1000) return file;
+    const tree = await get(base + '/git/trees/' + encodeURIComponent((ref || 'HEAD') + (path ? ':' + path : '')));
+    if (tree.truncated) throw error(413, 'GITHUB_TOO_LARGE', 'GitHub : la liste de ce dossier est incomplète.');
+    return tree.tree.map((item) => ({ name: item.path, type: item.type === 'tree' ? 'dir' : 'file' }));
+  }
+  if (file?.type === 'file') {
+    if (file.encoding === 'base64' && typeof file.content === 'string') return { path: file.path, text: decodeText(Buffer.from(file.content, 'base64')) };
+    // Au-delà d’un Mio, Contents ne renvoie que les métadonnées. Relire le
+    // même chemin en format brut, jamais une URL fournie dans la réponse.
+    if (file.encoding === 'none' && file.size > 0) return { path: file.path, text: await get(endpoint, 'raw+json') };
+  }
+  throw error(415, 'GITHUB_UNREADABLE', 'GitHub : ce contenu ne peut pas être lu comme un fichier texte.');
+}
+
+function directoryEntries(items) {
   if (!Array.isArray(items)) throw error(415, 'GITHUB_UNREADABLE', 'GitHub : ce lien ne désigne pas un dossier.');
-  const listed = items.filter((item) => item && typeof item.name === 'string' && ['file', 'dir', 'symlink', 'submodule'].includes(item.type));
-  const lines = listed.slice(0, MAX_LISTED).map(({ name, type }) => `${type === 'dir' ? 'Dossier' : 'Fichier'} ${JSON.stringify(clip(name, 120))}`);
-  return [`Contenu de ${path || 'la racine'} (${Math.min(listed.length, MAX_LISTED)} éléments affichés sur ${listed.length} renvoyés par GitHub).`,
+  return items.filter((item) => item && typeof item.name === 'string' && ['file', 'dir', 'symlink', 'submodule'].includes(item.type))
+    .map(({ name, type }) => ({ name, type }));
+}
+
+function directoryText(items, path) {
+  const lines = directoryEntries(items).map(({ name, type }) => `${type === 'dir' ? 'Dossier' : 'Fichier'} ${JSON.stringify(name)}`);
+  return [`Contenu de ${path || 'la racine'} (${lines.length} éléments renvoyés par GitHub).`,
     ...lines, 'Cette liste présente les noms uniquement. Le contenu des fichiers listés doit être lu depuis leurs liens.'].join('\n');
 }
 
 /** Un appel à l’API GitHub par `gh`, avec l’authentification déjà présente sur cet ordinateur. */
-async function ghJson(execFile, args, requestSignal, auth, { operation, input } = {}) {
+async function ghRequest(execFile, args, requestSignal, auth, { operation, input, raw = false } = {}) {
   try {
-    requestSignal.throwIfAborted();
+    requestSignal?.throwIfAborted();
     const { stdout } = await execFile('gh', ['api', '--hostname', 'github.com', ...args], {
-      encoding: 'utf8', timeout: 10_000, maxBuffer: MAX_OUTPUT_BYTES, signal: requestSignal, windowsHide: true,
+      encoding: raw ? 'buffer' : 'utf8', timeout: 10_000, maxBuffer: MAX_OUTPUT_BYTES, signal: requestSignal, windowsHide: true,
       env: { ...process.env, ...auth, GH_PROMPT_DISABLED: '1', GH_PAGER: 'cat', PAGER: 'cat' },
     }, input);
-    requestSignal.throwIfAborted();
+    requestSignal?.throwIfAborted();
     if (Buffer.byteLength(stdout) > MAX_OUTPUT_BYTES) throw error(413, 'GITHUB_TOO_LARGE', 'GitHub : cette réponse dépasse la limite de lecture.');
-    return JSON.parse(stdout);
+    return raw ? decodeText(typeof stdout === 'string' ? Buffer.from(stdout) : stdout) : JSON.parse(stdout);
   } catch (cause) {
     if (isGithubError(cause)) throw cause;
     throw operation ? writeCommandError(cause, operation) : commandError(cause);
   }
 }
 
-const ghGet = (execFile, endpoint, requestSignal, auth) => ghJson(execFile, ['--method', 'GET', endpoint,
-  '--header', 'Accept: application/vnd.github+json'], requestSignal, auth);
+const ghGet = (execFile, requestSignal, auth) => (endpoint, format) => ghRequest(execFile,
+  ['--method', 'GET', endpoint, '--header', 'Accept: application/vnd.github' + (format ? '.' + format : '+json')],
+  requestSignal, auth, { raw: !!format });
 
-const ghWrite = (execFile, method, endpoint, requestSignal, auth, operation, body) => ghJson(execFile,
+const ghWrite = (execFile, method, endpoint, requestSignal, auth, operation, body) => ghRequest(execFile,
   ['--method', method, endpoint, '--header', 'Accept: application/vnd.github+json',
     '--header', 'Content-Type: application/json', '--input', '-'],
   requestSignal, auth, { operation, input: JSON.stringify(body) });
@@ -145,10 +186,14 @@ export function createGithubReader({ execFile = execute, auth = async () => ({})
     const source = sourceUrl(value);
     const requestSignal = requestSignalFor(signal);
     const env = await auth();
-    const api = (endpoint) => ghGet(execFile, endpoint, requestSignal, env);
+    const api = ghGet(execFile, requestSignal, env);
     const base = `/repos/${source.owner}/${source.repo}`;
     const metadata = await api(base);
     const heading = `Dépôt ${source.owner}/${source.repo}${metadata.private ? ' (privé)' : ''}.`;
+    if (source.diff) {
+      const diff = await api(base + '/' + source.diff, 'diff');
+      return { url: source.url, text: [heading, 'Diff ' + source.target, diff].join('\n\n'), private: metadata.private === true };
+    }
     let ref = metadata.default_branch;
     let path = '';
     if (source.kind) {
@@ -169,30 +214,27 @@ export function createGithubReader({ execFile = execute, auth = async () => ({})
       path = suffix.slice(ref.length).replace(/^\//, '');
       if (source.kind === 'blob' && !path) throw invalidUrl();
     }
-    const query = ref ? `?ref=${encodeURIComponent(ref)}` : '';
     let text;
+    const files = await contents(api, base, ref, path);
     if (source.kind === 'blob') {
-      const content = await api(`${base}/contents/${encodePath(path)}${query}`);
-      text = [heading, `Fichier ${path}, référence ${ref}.`, fileText(content)].join('\n\n');
+      if (Array.isArray(files)) throw invalidUrl();
+      text = [heading, `Fichier ${path}, référence ${ref}.`, files.text].join('\n\n');
     } else {
-      const files = await api(`${base}/contents${path ? '/' + encodePath(path) : ''}${query}`);
       let readme = '';
       try {
-        const content = await api(`${base}/readme${path ? '/' + encodePath(path) : ''}${query}`);
-        readme = `README ${content.path || 'du dépôt'}\n${clip(fileText(content), 8000)}`;
+        const content = await contents(api, base, ref, path, true);
+        readme = `README ${content.path || 'du dépôt'}\n${content.text}`;
       } catch (cause) {
         if (!['GITHUB_NOT_FOUND', 'GITHUB_UNREADABLE', 'GITHUB_TOO_LARGE'].includes(cause.code)) throw cause;
         readme = cause.code === 'GITHUB_NOT_FOUND' ? 'Aucun README trouvé dans ce dossier.' : cause.message;
       }
-      text = [heading, metadata.description && `Description ${clip(String(metadata.description), 1000)}`,
+      text = [heading, metadata.description && `Description ${metadata.description}`,
         `Référence ${ref || 'par défaut'}.`, directoryText(files, path), readme].filter(Boolean).join('\n\n');
     }
-    return { url: source.url, text: clip(text, MAX_EXCERPT), private: metadata.private === true };
+    return { url: source.url, text, private: metadata.private === true };
   };
 }
 
-const MAX_OVERVIEW_README = 16_000;
-const MAX_TREE_LISTED = 60;
 const invalidPath = () => error(400, 'GITHUB_INVALID_PATH', 'GitHub : saisis un chemin de fichier du dépôt (ex. src/app.js).');
 
 function repoFilePath(value) {
@@ -204,73 +246,85 @@ function repoFilePath(value) {
   return path;
 }
 
-/**
- * Aperçu borné d’un dépôt relié pour le contexte IA : description, arborescence
- * racine (noms seuls) et extrait du README. Aucun contenu de fichier du code.
- */
+/** Aperçu du dépôt relié. L’absence de README est normale. Toute autre
+ * lecture incomplète reste signalée sans priver l’assistant du reste. */
 export function createGithubOverviewReader({ execFile = execute, auth = async () => ({}) } = {}) {
   return async (repo, { signal } = {}) => {
     const name = normalizeGithubRepo(repo);
     if (!name) throw error(400, 'GITHUB_INVALID_REPO', GITHUB_REPO_MESSAGE);
-    const requestSignal = requestSignalFor(signal);
     const base = `/repos/${name}`;
-    const env = await auth();
-    const get = (endpoint) => ghGet(execFile, endpoint, requestSignal, env);
+    // Délai de 10 s par commande, sans délai global partagé par toutes les pages.
+    const get = ghGet(execFile, signal, await auth());
     const metadata = await get(base);
     const ref = typeof metadata.default_branch === 'string' && metadata.default_branch ? metadata.default_branch : null;
-    const query = ref ? `?ref=${encodeURIComponent(ref)}` : '';
-    const files = await get(`${base}/contents${query}`);
+    const warnings = [];
+    const warn = (label, cause) => {
+      if (signal?.aborted) throw cause;
+      warnings.push(isGithubError(cause) ? label + ' ' + cause.message : label);
+    };
+    let tree = [];
+    try {
+      tree = directoryEntries(await contents(get, base, ref));
+    } catch (cause) {
+      warn('Racine indisponible.', cause);
+    }
     let readme = null;
     try {
-      const content = await get(`${base}/readme${query}`);
-      readme = clip(fileText(content), MAX_OVERVIEW_README);
+      readme = (await contents(get, base, ref, '', true)).text;
     } catch (cause) {
-      if (!['GITHUB_NOT_FOUND', 'GITHUB_UNREADABLE', 'GITHUB_TOO_LARGE'].includes(cause.code)) throw cause;
+      if (cause.code !== 'GITHUB_NOT_FOUND') warn('README indisponible.', cause);
     }
-    const tree = Array.isArray(files)
-      ? files.filter((item) => item && typeof item.name === 'string' && ['file', 'dir', 'symlink', 'submodule'].includes(item.type))
-        .slice(0, MAX_TREE_LISTED).map(({ name: entryName, type }) => ({ name: clip(entryName, 120), type }))
-      : [];
-    // Les branches telles que GitHub les voit (distantes) : l’app ne connaît pas
-    // les clones locaux, un échec ici ne doit pas priver l’aperçu du reste.
-    let branches = [];
+    const branches = new Set();
     try {
-      const rows = await get(`${base}/branches?per_page=100`);
-      branches = Array.isArray(rows)
-        ? rows.filter((row) => row && typeof row.name === 'string').slice(0, 100).map((row) => clip(row.name, 100))
-        : [];
-    } catch { branches = []; }
+      for (let page = 1; ; page++) {
+        const rows = await get(`${base}/branches?per_page=${PAGE_SIZE}` + (page > 1 ? '&page=' + page : ''));
+        const before = branches.size;
+        for (const row of rows) if (typeof row?.name === 'string') branches.add(row.name);
+        if (rows.length < PAGE_SIZE) break;
+        if (branches.size === before) throw error(502, 'GITHUB_READ_FAILED', 'GitHub a renvoyé la même page.');
+      }
+    } catch (cause) {
+      warn('Liste des branches incomplète.', cause);
+    }
     return {
       repo: name,
       private: metadata.private === true,
-      description: clip(String(metadata.description ?? ''), 500) || null,
+      description: metadata.description || null,
       defaultBranch: ref,
       readme,
       tree,
-      branches,
+      branches: [...branches],
+      ...(warnings.length ? { warnings } : {}),
     };
   };
 }
 
-/** Un fichier texte du dépôt relié, lu sur sa branche par défaut, borné à un extrait. */
+/** Un fichier texte ou la liste des noms d’un dossier, sur la branche par défaut. */
 export function createGithubFileReader({ execFile = execute, auth = async () => ({}) } = {}) {
   return async (repo, path, { signal } = {}) => {
     const name = normalizeGithubRepo(repo);
     if (!name) throw error(400, 'GITHUB_INVALID_REPO', GITHUB_REPO_MESSAGE);
     const clean = repoFilePath(path);
-    const requestSignal = requestSignalFor(signal);
-    const env = await auth();
-    const get = (endpoint) => ghGet(execFile, endpoint, requestSignal, env);
-    const metadata = await get(`/repos/${name}`);
-    const ref = typeof metadata.default_branch === 'string' && metadata.default_branch ? metadata.default_branch : null;
-    const content = await get(`/repos/${name}/contents/${encodePath(clean)}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`);
-    // Un dossier renvoie une liste : noms seuls, jamais le contenu des fichiers listés.
-    const text = Array.isArray(content) ? directoryText(content, clean) : fileText(content);
-    return { path: typeof content?.path === 'string' && content.path ? content.path : clean, text: clip(text, MAX_EXCERPT) };
+    const get = ghGet(execFile, requestSignalFor(signal), await auth());
+    // Sans ref, Contents lit la branche par défaut, sans appel de métadonnées par fichier.
+    const content = await contents(get, `/repos/${name}`, null, clean);
+    const text = Array.isArray(content) ? directoryText(content, clean) : content.text;
+    return { repo: name, path: content.path || clean, text };
   };
 }
 
-/** Rubriques d’un dépôt relié à un projet : 30 éléments au plus, en lecture seule. */
+/** Diff unifié fourni par GitHub, sans droit d’écriture supplémentaire. */
+export function createGithubDiffReader({ execFile = execute, auth = async () => ({}) } = {}) {
+  return async (repo, target, { signal } = {}) => {
+    const name = normalizeGithubRepo(repo);
+    if (!name) throw error(400, 'GITHUB_INVALID_REPO', GITHUB_REPO_MESSAGE);
+    const path = diffPath(target);
+    const get = ghGet(execFile, requestSignalFor(signal), await auth());
+    return { repo: name, target, text: await get(`/repos/${name}/${path}`, 'diff') };
+  };
+}
+
+/** Colonne GitHub : 30 éléments récents en l’absence de pagination. */
 const LIST_SIZE = 30;
 const LABELS_SIZE = 12;
 const ASSIGNEES_SIZE = 8;
@@ -279,7 +333,6 @@ const MAX_PULL_BODY = 8_000;
 const MAX_COMMENT_BODY = 65_536;
 const text = (value, max = 300) => (typeof value === 'string' && value ? value.slice(0, max) : null);
 const gitSha = (value) => typeof value === 'string' && /^[a-f\d]{40}$/i.test(value);
-const validIssueNumber = (value) => /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 2_147_483_647;
 const invalidPullNumber = () => error(400, 'GITHUB_INVALID_PULL', 'GitHub : le numéro de la pull request doit être un entier positif.');
 
 function checkUrl(value) {
@@ -359,7 +412,7 @@ async function ghRepository(execFile, name, query, requestSignal, auth, number) 
   const args = ['--method', 'POST', 'graphql', '--raw-field', `query=${query}`,
     '--raw-field', `owner=${owner}`, '--raw-field', `repo=${repo}`];
   if (number !== undefined) args.push('--field', `number=${number}`);
-  const body = await ghJson(execFile, args, requestSignal, auth);
+  const body = await ghRequest(execFile, args, requestSignal, auth);
   if (!body?.data?.repository) throw error(502, 'GITHUB_READ_FAILED', 'GitHub : impossible de lire ce dépôt depuis cet ordinateur.');
   return body.data.repository;
 }
@@ -377,51 +430,51 @@ function graphqlPull(pr) {
 
 const SECTIONS = {
   pulls: {
-    path: 'pulls?state=all&sort=updated&direction=desc&per_page=30',
+    path: 'pulls?state=all&sort=updated&direction=desc',
     rows: rowsOf,
-    map: (pr) => {
+    map: (pr, field) => {
       const status = pullStatus(pr.merged_at ? 'merged' : pr.state, pr.draft);
-      return { id: String(pr.id), number: pr.number ?? null, title: text(pr.title), url: webUrl(pr.html_url),
-        state: ITEM_STATES[status], status, author: login(pr.user), date: text(pr.updated_at, 40), ref: text(pr.head?.ref, 200),
-        baseRef: text(pr.base?.ref, 200), sha: text(pr.head?.sha, 64), labels: labelsOf(pr.labels),
+      return { id: String(pr.id), number: pr.number ?? null, title: field(pr.title), url: webUrl(pr.html_url),
+        state: ITEM_STATES[status], status, author: login(pr.user), date: text(pr.updated_at, 40), ref: field(pr.head?.ref, 200),
+        baseRef: field(pr.base?.ref, 200), sha: text(pr.head?.sha, 64), labels: labelsOf(pr.labels),
         assignees: names(pr.assignees), comments: count(pr.comments) };
     },
   },
   issues: {
-    path: 'issues?state=all&sort=updated&direction=desc&per_page=30',
+    path: 'issues?state=all&sort=updated&direction=desc',
     rows: (body) => rowsOf(body).filter((issue) => !issue.pull_request),
-    map: (issue) => {
+    map: (issue, field) => {
       const status = issue.state === 'open' ? 'open' : 'closed';
-      return { id: String(issue.id), number: issue.number ?? null, title: text(issue.title), url: webUrl(issue.html_url),
+      return { id: String(issue.id), number: issue.number ?? null, title: field(issue.title), url: webUrl(issue.html_url),
         state: ITEM_STATES[status], status, author: login(issue.user), date: text(issue.updated_at, 40), ref: null,
         labels: labelsOf(issue.labels), assignees: names(issue.assignees), comments: count(issue.comments) };
     },
   },
   actions: {
-    path: 'actions/runs?per_page=30',
+    path: 'actions/runs',
     rows: (body) => rowsOf(body?.workflow_runs),
-    map: (run) => {
+    map: (run, field) => {
       const status = statusOf(run.conclusion) ?? statusOf(run.status);
-      return { id: String(run.id), number: run.run_number ?? null, title: text(run.display_title) ?? text(run.name), url: webUrl(run.html_url),
-        state: runState(status), status, author: login(run.actor), date: text(run.created_at, 40), ref: text(run.head_branch, 200),
-        workflow: text(run.name), event: statusOf(run.event), sha: text(run.head_sha, 64) };
+      return { id: String(run.id), number: run.run_number ?? null, title: field(run.display_title) ?? field(run.name), url: webUrl(run.html_url),
+        state: runState(status), status, author: login(run.actor), date: text(run.created_at, 40), ref: field(run.head_branch, 200),
+        workflow: field(run.name), event: statusOf(run.event), sha: text(run.head_sha, 64) };
     },
   },
   commits: {
-    path: 'commits?per_page=30',
+    path: 'commits',
     rows: rowsOf,
-    map: (commit) => ({ id: String(commit.sha), number: null, title: text(String(commit.commit?.message ?? '').split('\n')[0]), url: webUrl(commit.html_url),
-      state: null, author: login(commit.author) ?? text(commit.commit?.author?.name, 100), date: text(commit.commit?.author?.date, 40), ref: null,
+    map: (commit, field) => ({ id: String(commit.sha), number: null, title: field(String(commit.commit?.message ?? '').split('\n')[0]), url: webUrl(commit.html_url),
+      state: null, author: login(commit.author) ?? field(commit.commit?.author?.name, 100), date: text(commit.commit?.author?.date, 40), ref: null,
       sha: text(commit.sha, 64) }),
   },
   releases: {
-    path: 'releases?per_page=30',
+    path: 'releases',
     rows: rowsOf,
-    map: (release) => {
+    map: (release, field) => {
       const status = release.draft ? 'draft' : release.prerelease ? 'prerelease' : 'published';
-      return { id: String(release.id), number: null, title: text(release.name) ?? text(release.tag_name), url: webUrl(release.html_url),
+      return { id: String(release.id), number: null, title: field(release.name) ?? field(release.tag_name), url: webUrl(release.html_url),
         state: ITEM_STATES[status], status, author: login(release.author), date: text(release.published_at ?? release.created_at, 40),
-        ref: text(release.tag_name, 200) };
+        ref: field(release.tag_name, 200) };
     },
   },
 };
@@ -430,14 +483,18 @@ export const GITHUB_SECTION_IDS = Object.keys(SECTIONS);
 
 /** Lecture d’une rubrique (`pulls`, `actions`, `issues`, `commits`, `releases`) d’un dépôt relié. */
 export function createGithubRepoReader({ execFile = execute, auth = async () => ({}) } = {}) {
-  return async (repo, section, { signal } = {}) => {
+  return async (repo, section, { signal, page } = {}) => {
     const spec = Object.hasOwn(SECTIONS, section) ? SECTIONS[section] : null;
     if (!spec) throw error(404, 'GITHUB_UNKNOWN_SECTION', 'GitHub : cette rubrique n’existe pas.');
+    const paged = page !== undefined;
+    if (paged && !validNumber(page)) {
+      throw error(400, 'GITHUB_INVALID_PAGE', 'GitHub : la page doit être un entier positif.');
+    }
     const name = normalizeGithubRepo(repo);
     if (!name) throw error(400, 'GITHUB_INVALID_REPO', GITHUB_REPO_MESSAGE);
     const requestSignal = requestSignalFor(signal);
     const env = await auth();
-    if (section === 'pulls') {
+    if (section === 'pulls' && !paged) {
       try {
         const repository = await ghRepository(execFile, name, PULL_LIST_QUERY, requestSignal, env);
         if (Array.isArray(repository.pullRequests?.nodes)) {
@@ -448,8 +505,16 @@ export function createGithubRepoReader({ execFile = execute, auth = async () => 
         if (!['GITHUB_FORBIDDEN', 'GITHUB_READ_FAILED'].includes(cause.code)) throw cause;
       }
     }
-    const body = await ghGet(execFile, `/repos/${name}/${spec.path}`, requestSignal, env);
-    return { repo: name, section, items: spec.rows(body).slice(0, LIST_SIZE).map(spec.map) };
+    const size = paged ? PAGE_SIZE : LIST_SIZE;
+    const query = (spec.path.includes('?') ? '&' : '?') + 'per_page=' + size + (paged ? '&page=' + page : '');
+    const body = await ghGet(execFile, requestSignal, env)(`/repos/${name}/${spec.path}${query}`);
+    // Les titres et références sont abrégés uniquement dans la colonne GitHub.
+    const field = paged ? (value) => text(value, Infinity) : text;
+    const items = spec.rows(body).slice(0, size).map((row) => spec.map(row, field));
+    const result = { repo: name, section, items };
+    // GitHub compte les PR dans les pages de tickets, même si on les retire ensuite.
+    if (paged) result.hasMore = (section === 'actions' ? body.workflow_runs : body).length === size;
+    return result;
   };
 }
 
@@ -458,7 +523,7 @@ export function createGithubPullReader({ execFile = execute, auth = async () => 
   return async (repo, number, { signal } = {}) => {
     const name = normalizeGithubRepo(repo);
     if (!name) throw error(400, 'GITHUB_INVALID_REPO', GITHUB_REPO_MESSAGE);
-    if (!validIssueNumber(number)) throw invalidPullNumber();
+    if (!validNumber(number)) throw invalidPullNumber();
     const requestSignal = requestSignalFor(signal);
     const repository = await ghRepository(execFile, name, PULL_DETAIL_QUERY, requestSignal, await auth(), number);
     const pr = repository.pullRequest;
@@ -504,7 +569,7 @@ export function createGithubWriter({ execFile = execute, auth = async () => ({})
 
   return {
     async merge(repo, number, { method, sha }, { signal } = {}) {
-      if (!validIssueNumber(number)) throw invalidPullNumber();
+      if (!validNumber(number)) throw invalidPullNumber();
       if (method !== 'merge' && method !== 'squash') {
         throw error(400, 'GITHUB_INVALID_MERGE_METHOD', 'GitHub : choisis une fusion standard ou une fusion squash.');
       }
@@ -518,7 +583,7 @@ export function createGithubWriter({ execFile = execute, auth = async () => ({})
       return { merged: true, sha: result.sha };
     },
     async comment(repo, number, body, { signal } = {}) {
-      if (!validIssueNumber(number)) {
+      if (!validNumber(number)) {
         throw error(400, 'GITHUB_INVALID_ISSUE', 'GitHub : le numéro du ticket ou de la pull request doit être un entier positif.');
       }
       if (typeof body !== 'string' || !body.trim() || body.length > MAX_COMMENT_BODY) {

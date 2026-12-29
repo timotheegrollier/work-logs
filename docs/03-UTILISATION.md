@@ -561,9 +561,10 @@ seulement leur nom, sans leur contenu, et la pièce est marquée **Non lu**. **L
 ajoute une adresse web publique comme référence. Pour que l’assistant lise son contenu,
 colle le passage utile ou joins-le comme fichier.
 
-Un lien vers un dépôt, un dossier ou un fichier `https://github.com/…` est d’abord lu
+Un lien `https://github.com/…` vers un dépôt, un dossier, un fichier, une PR, un commit
+ou une comparaison de branches est d’abord lu
 par cet ordinateur avec la connexion GitHub CLI déjà configurée (`gh auth login`).
-L’assistant reçoit l’extrait ainsi obtenu, y compris depuis un dépôt privé auquel ce
+L’assistant reçoit le contenu lu, y compris depuis un dépôt privé auquel ce
 compte a accès. Sur la PWA, cette lecture locale n’existe pas : seul le serveur local
 avec l’application desktop peut lire un dépôt privé.
 
@@ -740,17 +741,23 @@ Dans **Panneaux latéraux**, active **GitHub**, puis sélectionne un projet. Si 
 dépôt avec son nom `propriétaire/dépôt` ou son adresse GitHub. Le bouton **Compte GitHub**
 permet de choisir ou de connecter un compte GitHub CLI.
 
-Le dépôt relié sert aussi l’IA de l’application desktop : les demandes du projet
-reçoivent sa description, son arborescence racine, ses branches présentes sur GitHub —
-pas les clones locaux, que l’application ne connaît pas — et un extrait de son README
-(lus par `gh` sur cet ordinateur, en cache court), et l’assistant lit en plus le contenu
-des fichiers ou la liste des dossiers que tu nommes dans ta demande — par exemple
-« regarde dans `web/src/foo.ts` » ou « que contient `web/src/components/` ».
-Quand ta demande nomme les pull requests, les tickets, les commits, les Actions ou les
-versions, il consulte aussi cette rubrique du dépôt (huit éléments récents au plus par
-rubrique, deux rubriques au plus) : « montre-moi les PR ouvertes du projet MM ».
-Ces lectures sont bornées et en lecture seule ; aucune écriture GitHub ne part de l’assistant. La PWA n’a pas accès à `gh` : GitHub y reste indisponible et les
-demandes se font sans ces éléments, comme avant.
+Sur ordinateur, les demandes IA du projet incluent la description du dépôt, les noms
+à la racine, les branches distantes et le README. L’assistant lit les fichiers et les
+dossiers que tu nommes. Il peut aussi parcourir toutes les pages des rubriques
+demandées (PR, tickets, commits, GitHub Actions et versions publiées).
+
+- « Lis `package.json`, `web/src/lib.ts` et `api/src/app.js`. Que contient `web/src/` ? »
+- « Liste les PR ouvertes et les 15 derniers commits. »
+- « Analyse le diff de la PR #42. » Tu peux aussi joindre son lien.
+- « Relis le commit `7fb412c` » ou « Analyse le diff du dernier commit ».
+- « Compare `main...feat/essai` » pour examiner les changements de la branche.
+
+L’assistant n’écrit rien sur GitHub. Avec ton compte GitHub CLI, les contenus demandés
+peuvent venir de dépôts privés. Ils sont transmis au service IA choisi. Pour les gros
+volumes, l’assistant peut solliciter le service WorkLogs en plusieurs fois puis faire
+une synthèse. Chaque appel distant compte dans ton quota. Les contraintes de taille et
+de disponibilité de GitHub et du modèle restent applicables. La PWA n’a pas accès à
+GitHub CLI.
 
 Les cinq rubriques affichent les pull requests, les Actions, les issues, les commits et les
 versions. La recherche porte sur les éléments chargés dans la rubrique. Elle retrouve notamment
@@ -787,10 +794,10 @@ procédures s'y retrouvent, pastille projet à l'appui. Les procédures ne
 figurent **pas** dans le journal (seulement dans ses archives une fois archivées,
 pour pouvoir les restaurer). Comme les autres panneaux, la sidebar est toujours
 dépliée quand elle est affichée, se masque par son bouton et l'état est retenu.
-Une procédure affichée au centre — ouverte depuis une tâche, « Trouver la doc », la
-recherche ou au changement de projet — **déplie la sidebar** et y est surlignée : on voit
-d'où elle vient. La masquer ensuite tient tant que la même procédure reste ouverte ; une
-procédure archivée, absente de la sidebar, ne la déplie pas.
+Changer de projet laisse le panneau **Procédures** dans l’état choisi, même quand
+la première entrée affichée au centre est une procédure. Ouvrir une procédure depuis une
+tâche, « Trouver la doc » ou la recherche déplie le panneau et la surligne. Tu peux
+ensuite le refermer. Une procédure archivée ne déplie pas le panneau.
 
 Comme une entrée, une procédure a ses modes **Écrire** / **Lire**. Lire montre le
 document seul, sans barre d'outils ni risque de le modifier en le suivant (les liens

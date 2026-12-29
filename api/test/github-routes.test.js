@@ -80,8 +80,8 @@ test('les rubriques GitHub d’un projet relié sont servies sans cache', async 
   const api = await startApi();
   const calls = [];
   const app = express();
-  registerGithubRoutes(app, { db: api.db, list: async (repo, section) => {
-    calls.push([repo, section]);
+  registerGithubRoutes(app, { db: api.db, list: async (repo, section, { page }) => {
+    calls.push([repo, section, page]);
     return { repo, section, items: [{ id: '1', title: 'Liste' }] };
   } });
   const server = app.listen(0, '127.0.0.1');
@@ -93,7 +93,9 @@ test('les rubriques GitHub d’un projet relié sont servies sans cache', async 
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await response.json(), { repo: 'a/b', section: 'releases', items: [{ id: '1', title: 'Liste' }] });
-    assert.deepEqual(calls, [['a/b', 'releases']]);
+    const page = await fetch(`${base}/api/projects/${project.body.id}/github/commits?page=2`);
+    assert.equal(page.status, 200);
+    assert.deepEqual(calls, [['a/b', 'releases', undefined], ['a/b', 'commits', '2']]);
 
     const unlinked = await api.post('/api/projects', { name: 'Sans dépôt' });
     const notLinked = await fetch(`${base}/api/projects/${unlinked.body.id}/github/pulls`);
@@ -109,15 +111,20 @@ test('les rubriques GitHub d’un projet relié sont servies sans cache', async 
   }
 });
 
-test('l’aperçu et le fichier d’un dépôt relié passent avant la route des rubriques', async () => {
+test('l’aperçu, le fichier et le diff d’un dépôt relié passent avant la route des rubriques', async () => {
   const api = await startApi();
   const calls = [];
   const app = express();
   registerGithubRoutes(app, {
     db: api.db,
     overview: async (repo) => { calls.push(['overview', repo]); return { repo, readme: 'Consignes', tree: [] }; },
-    file: async (repo, path) => { calls.push(['file', repo, path]); return { path, text: 'code' }; },
-    list: async () => { throw new Error('la rubrique ne doit pas recevoir overview ni file'); },
+    file: async (repo, path) => { calls.push(['file', repo, path]); return { repo, path, text: 'code' }; },
+    diff: async (repo, target, { signal }) => {
+      assert.equal(signal.aborted, false);
+      calls.push(['diff', repo, target]);
+      return { repo, target, text: '-avant\n+après' };
+    },
+    list: async () => { throw new Error('rubrique inattendue'); },
   });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -132,10 +139,20 @@ test('l’aperçu et le fichier d’un dépôt relié passent avant la route des
 
     const file = await fetch(`${base}/api/projects/${id}/github/file?path=${encodeURIComponent('src/app.js')}`);
     assert.equal(file.status, 200);
-    assert.deepEqual(await file.json(), { path: 'src/app.js', text: 'code' });
-    assert.deepEqual(calls, [['overview', 'a/b'], ['file', 'a/b', 'src/app.js']]);
+    assert.deepEqual(await file.json(), { repo: 'a/b', path: 'src/app.js', text: 'code' });
+
+    const url = `${base}/api/projects/${id}/github/diff?target=pull%2F42&repo=autre%2Fdepot`;
+    const remote = await fetch(url, { headers: { 'Sec-Fetch-Site': 'cross-site' } });
+    assert.equal(remote.status, 403);
+    const diff = await fetch(url);
+    assert.equal(diff.status, 200);
+    assert.equal(diff.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await diff.json(), { repo: 'a/b', target: 'pull/42', text: '-avant\n+après' });
+    assert.deepEqual(calls, [['overview', 'a/b'], ['file', 'a/b', 'src/app.js'], ['diff', 'a/b', 'pull/42']]);
 
     const unlinked = await api.post('/api/projects', { name: 'Sans dépôt' });
+    const denied = await fetch(`${base}/api/projects/${unlinked.body.id}/github/diff?target=pull%2F42`);
+    assert.equal(denied.status, 409);
     const refused = await fetch(`${base}/api/projects/${unlinked.body.id}/github/overview`);
     assert.equal(refused.status, 409);
     assert.equal((await refused.json()).code, 'GITHUB_NOT_LINKED');

@@ -1,5 +1,20 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Assistant GitHub et panneau Procédures — 2026-12-29, v0.114.0
+
+- Les demandes du projet reçoivent le README et les noms de branches et fichiers
+  sans coupe. L’assistant parcourt les pages des rubriques et lit tous les chemins
+  demandés. Il peut analyser les diffs de PR, de commits ou de comparaisons entre
+  branches. Le service WorkLogs peut prendre plusieurs appels pour les grands
+  volumes, 20 parties au plus (§114). Les accès GitHub restent locaux et en lecture seule pour l’IA.
+- Le changement de projet conserve l’état du panneau Procédures, même quand
+  une procédure est automatiquement sélectionnée ou réapparaît derrière un fichier
+  partagé. L’ouverture depuis une tâche continue de déplier le panneau (§45).
+- `./scripts/check.sh` vert avant et après le lot. **2 565 tests** dont un échec
+  attendu (423 API · 1 797 front · 52 desktop · 61 scripts · 45 Worker · 11 relais ·
+  154 navigateur · 22 Electron). Essai complémentaire dans Chromium avec GitHub réel
+  et fournisseur IA simulé sur le diff de `7fb412c` et le fichier `package.json`.
+
 ## Assistant : tout GitHub consultable à la demande — 2026-12-18, v0.113.2
 
 - L’aperçu du dépôt relié comprend désormais ses **branches GitHub** (pas les clones

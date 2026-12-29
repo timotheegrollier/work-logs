@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGithubFileReader, createGithubOverviewReader, createGithubPullReader, createGithubReader, createGithubRepoReader } from '../src/github-links.js';
+import { createGithubDiffReader, createGithubFileReader, createGithubOverviewReader, createGithubPullReader, createGithubReader, createGithubRepoReader } from '../src/github-links.js';
 import { normalizeGithubRepo } from '../src/github-repo.js';
 
 const address = 'https://github.com/Murgat-Ingenierie/deployer';
@@ -14,7 +14,7 @@ function fixture(responses) {
     assert.equal(file, 'gh');
     assert.deepEqual(args.slice(0, 5), ['api', '--hostname', 'github.com', '--method', 'GET']);
     assert.equal(options.timeout, 10_000);
-    assert.equal(options.maxBuffer, 2 * 1024 * 1024);
+    assert.equal(options.maxBuffer, 16 * 1024 * 1024);
     assert.equal(options.env.GH_PROMPT_DISABLED, '1');
     calls.push(args[5]);
     const response = responses[calls.length - 1];
@@ -25,18 +25,16 @@ function fixture(responses) {
   return { read, calls };
 }
 
-test('GitHub lit un dépôt privé avec le compte local, son README et une liste bornée', async () => {
+test('GitHub lit un dépôt privé avec le compte local, son README et tous les noms de la racine', async () => {
   const files = Array.from({ length: 100 }, (_, index) => ({ name: `document-${index}.md`, type: 'file' }));
-  const { read, calls } = fixture([metadata, files, textFile('Consignes privées\n' + 'x'.repeat(10_000))]);
+  const { read, calls } = fixture([metadata, files, textFile('Consignes privées\n' + 'x'.repeat(140_000) + 'Fin du README')]);
   const result = await read(address + '.git');
   assert.equal(result.private, true);
   assert.equal(result.url, address + '.git');
   assert.match(result.text, /Dépôt Murgat-Ingenierie\/deployer \(privé\)/);
   assert.match(result.text, /Consignes privées/);
-  assert.match(result.text, /60 éléments affichés sur 100/);
-  assert.doesNotMatch(result.text, /document-60\.md/);
-  assert.ok(result.text.length <= 16_000);
-  assert.match(result.text, /Extrait tronqué/);
+  assert.match(result.text, /document-99\.md/);
+  assert.match(result.text, /Fin du README$/);
   assert.deepEqual(calls, ['/repos/Murgat-Ingenierie/deployer', '/repos/Murgat-Ingenierie/deployer/contents?ref=main', '/repos/Murgat-Ingenierie/deployer/readme?ref=main']);
 });
 
@@ -84,9 +82,9 @@ test('GitHub refuse les destinations et chemins non pris en charge avant toute c
   assert.deepEqual(calls, []);
 });
 
-test('GitHub refuse les fichiers binaires et trop volumineux', async () => {
+test('GitHub refuse les fichiers binaires, les encodages illisibles et le texte non UTF-8', async () => {
   for (const [content, code] of [[textFile('\x00\x01binaire'), 'GITHUB_UNREADABLE'],
-    [textFile('x'.repeat(128 * 1024 + 1)), 'GITHUB_TOO_LARGE'],
+    [{ ...textFile('x'), content: '/w==' }, 'GITHUB_UNREADABLE'],
     [{ type: 'file', encoding: 'none', content: '' }, 'GITHUB_UNREADABLE']]) {
     const { read } = fixture([metadata, content]);
     await assert.rejects(read(address + '/blob/12abcdef/file'), { code });
@@ -294,7 +292,7 @@ function overviewFixture(responses) {
   return { calls, execFile };
 }
 
-test('l’aperçu d’un dépôt relié donne description, arborescence bornée et extrait de README', async () => {
+test('l’aperçu d’un dépôt relié donne description, arborescence et README en entier', async () => {
   const files = [...Array.from({ length: 80 }, (_, index) => ({ name: `f${index}.js`, type: 'file' })), { name: 'src', type: 'dir' }];
   const { calls, execFile } = overviewFixture([metadata, files, textFile('# Déploiement\n' + 'x'.repeat(20_000)), [{ name: 'main' }, { name: 'preprod' }]]);
   const overview = createGithubOverviewReader({ execFile });
@@ -304,8 +302,8 @@ test('l’aperçu d’un dépôt relié donne description, arborescence bornée 
   assert.equal(result.description, 'Déploiement des postes');
   assert.equal(result.defaultBranch, 'main');
   assert.match(result.readme, /# Déploiement/);
-  assert.ok(result.readme.length <= 16_000);
-  assert.equal(result.tree.length, 60);
+  assert.equal(result.readme, '# Déploiement\n' + 'x'.repeat(20_000));
+  assert.equal(result.tree.length, 81);
   assert.deepEqual(result.branches, ['main', 'preprod']);
   assert.deepEqual(calls, [
     '/repos/Murgat-Ingenierie/deployer',
@@ -327,31 +325,31 @@ test('l’aperçu tolère un README absent mais refuse un dépôt invalide avant
   assert.equal(calls.length, 4);
 });
 
-test('la lecture d’un fichier du dépôt relié suit sa branche par défaut et borne l’extrait', async () => {
-  const { calls, execFile } = overviewFixture([metadata, textFile('const x = 1;\n' + 'y'.repeat(20000), 'src/app.js')]);
+test('la lecture d’un fichier du dépôt relié suit sa branche par défaut sans couper le texte', async () => {
+  const { calls, execFile } = overviewFixture([textFile('const x = 1;\n' + 'y'.repeat(20000), 'src/app.js')]);
   const file = createGithubFileReader({ execFile });
   const result = await file('Murgat-Ingenierie/deployer', 'src/app.js');
+  assert.equal(result.repo, 'Murgat-Ingenierie/deployer');
   assert.equal(result.path, 'src/app.js');
   assert.match(result.text, /const x = 1;/);
-  assert.ok(result.text.length <= 16_000);
+  assert.equal(result.text, 'const x = 1;\n' + 'y'.repeat(20000));
   assert.deepEqual(calls, [
-    '/repos/Murgat-Ingenierie/deployer',
-    '/repos/Murgat-Ingenierie/deployer/contents/src/app.js?ref=main',
+    '/repos/Murgat-Ingenierie/deployer/contents/src/app.js',
   ]);
 });
 
 test('un chemin de dossier est listé, noms seuls, plutôt que lu comme un fichier', async () => {
-  const { calls, execFile } = overviewFixture([metadata, [{ name: 'app.js', type: 'file' }, { name: 'lib', type: 'dir' }]]);
+  const { calls, execFile } = overviewFixture([[{ name: 'app.js', type: 'file' }, { name: 'lib', type: 'dir' }]]);
   const file = createGithubFileReader({ execFile });
   const result = await file('Murgat-Ingenierie/deployer', 'src/components/');
+  assert.equal(result.repo, 'Murgat-Ingenierie/deployer');
   assert.equal(result.path, 'src/components');
   assert.match(result.text, /Contenu de src\/components/);
   assert.match(result.text, /Fichier "app\.js"/);
   assert.match(result.text, /Dossier "lib"/);
   assert.match(result.text, /noms uniquement/);
   assert.deepEqual(calls, [
-    '/repos/Murgat-Ingenierie/deployer',
-    '/repos/Murgat-Ingenierie/deployer/contents/src/components?ref=main',
+    '/repos/Murgat-Ingenierie/deployer/contents/src/components',
   ]);
 });
 
@@ -362,4 +360,123 @@ test('la lecture d’un fichier refuse les chemins hors du dépôt avant gh', as
     await assert.rejects(file('a/b', path), { code: 'GITHUB_INVALID_PATH', status: 400 });
   }
   assert.deepEqual(calls, []);
+});
+
+test('un fichier sans contenu base64 est lu en texte brut à la même adresse, jamais depuis download_url', async () => {
+  const calls = [];
+  const text = 'x'.repeat(1024 * 1024) + 'fin du fichier';
+  const file = createGithubFileReader({ execFile: async (_file, args) => {
+    calls.push([args[5], args.at(-1)]);
+    if (calls.length === 1) return { stdout: JSON.stringify({ type: 'file', encoding: 'none', size: text.length, download_url: 'https://other.example/file' }) };
+    return { stdout: Buffer.from(text) };
+  } });
+  assert.equal((await file('a/b', 'docs/long.md')).text, text);
+  assert.deepEqual(calls, [
+    ['/repos/a/b/contents/docs/long.md', 'Accept: application/vnd.github+json'],
+    ['/repos/a/b/contents/docs/long.md', 'Accept: application/vnd.github.raw+json'],
+  ]);
+});
+
+test('la liste des branches parcourt toutes les pages et garde les noms longs', async () => {
+  const first = Array.from({ length: 100 }, (_, i) => ({ name: 'branche-' + i }));
+  const last = 'feat/' + 'a'.repeat(150);
+  const { calls, execFile } = overviewFixture([metadata, [], missing(), first, [{ name: last }]]);
+  const result = await createGithubOverviewReader({ execFile })('a/b');
+  assert.equal(result.branches.length, 101);
+  assert.equal(result.branches.at(-1), last);
+  assert.equal(calls.at(-1), '/repos/a/b/branches?per_page=100&page=2');
+
+  const repeated = overviewFixture([metadata, [], missing(), first, first, [{ name: last }]]);
+  const partial = await createGithubOverviewReader({ execFile: repeated.execFile })('a/b');
+  assert.equal(partial.branches.length, first.length);
+  assert.match(partial.warnings[0], /branches/);
+});
+
+test('un dossier à la limite de Contents est relu via Git Trees sans inventer une liste complète en cas de troncature', async () => {
+  const files = Array.from({ length: 1000 }, (_, i) => ({ name: 'f' + i, type: 'file' }));
+  const tree = [...files.map(({ name }) => ({ path: name, type: 'blob' })), { path: 'suite', type: 'tree' }];
+  const { calls, execFile } = overviewFixture([files, { tree, truncated: false }, files, { tree, truncated: true }]);
+  const read = createGithubFileReader({ execFile });
+  const result = await read('a/b', 'src/lib/');
+  assert.match(result.text, /Dossier "suite"/);
+  assert.equal(calls[1], '/repos/a/b/git/trees/HEAD%3Asrc%2Flib');
+  await assert.rejects(read('a/b', 'src/lib/'), { code: 'GITHUB_TOO_LARGE' });
+});
+
+test('un aperçu signale les lectures partielles sans masquer le reste ni les erreurs par des listes vides', async () => {
+  const { execFile } = overviewFixture([metadata, [{ name: 'code', type: 'dir' }], textFile('\0'), new Error('détail confidentiel')]);
+  const result = await createGithubOverviewReader({ execFile })('a/b');
+  assert.deepEqual(result.tree, [{ name: 'code', type: 'dir' }]);
+  assert.match(result.warnings[0], /README/);
+  assert.match(result.warnings[1], /branches/);
+  assert.doesNotMatch(result.warnings.join(' '), /confidentiel/);
+});
+
+test('les pages des rubriques IA passent par REST et comptent les tickets avant filtrage des PR', async () => {
+  const title = 'x'.repeat(320) + ' fin du titre';
+  const branch = 'feat/' + 'a'.repeat(220);
+  const { list, calls } = listFixture([
+    Array.from({ length: 100 }, (_, id) => ({ id, pull_request: {} })),
+    [{ id: 101, title }], [{ id: 77, number: 42, title: 'Une PR', head: { ref: branch } }],
+    { workflow_runs: Array.from({ length: 100 }, (_, id) => ({ id })) },
+  ]);
+  assert.deepEqual(await list('a/b', 'issues', { page: '1' }), { repo: 'a/b', section: 'issues', items: [], hasMore: true });
+  const last = await list('a/b', 'issues', { page: '2' });
+  assert.equal(last.items[0].title, title);
+  assert.equal(last.hasMore, false);
+  assert.equal((await list('a/b', 'pulls', { page: '1' })).items[0].ref, branch);
+  assert.equal((await list('a/b', 'actions', { page: '3' })).hasMore, true);
+  assert.deepEqual(calls.map((args) => args[5]), [
+    '/repos/a/b/issues?state=all&sort=updated&direction=desc&per_page=100&page=1',
+    '/repos/a/b/issues?state=all&sort=updated&direction=desc&per_page=100&page=2',
+    '/repos/a/b/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1',
+    '/repos/a/b/actions/runs?per_page=100&page=3',
+  ]);
+  for (const page of ['0', '1&state=open', '1.2', '', ['2']]) {
+    await assert.rejects(list('a/b', 'issues', { page }), { status: 400, code: 'GITHUB_INVALID_PAGE' });
+  }
+  assert.equal(calls.length, 4);
+});
+
+test('les diffs des PR, commits et comparaisons utilisent le compte local et le format unifié pour le dépôt et les liens', async () => {
+  const calls = [];
+  const text = 'diff --git a/test b/test\n@@ -1 +1 @@\n-avant\n+' + 'x'.repeat(20000) + 'après\n';
+  const options = { auth: async () => ({ GH_TOKEN: 'compte-test' }), execFile: async (file, args, { env }) => {
+    assert.equal(file, 'gh');
+    assert.equal(env.GH_TOKEN, 'compte-test');
+    assert.deepEqual(args.slice(0, 5), ['api', '--hostname', 'github.com', '--method', 'GET']);
+    if (args[5] === '/repos/a/b') return { stdout: JSON.stringify(metadata) };
+    calls.push(args[5]);
+    assert.deepEqual(args.slice(6), ['--header', 'Accept: application/vnd.github.diff']);
+    return { stdout: Buffer.from(text) };
+  } };
+  const diff = createGithubDiffReader(options);
+  const link = createGithubReader(options);
+  for (const [target, endpoint] of [
+    ['pull/42', 'pulls/42'], ['commit/9d00d35', 'commits/9d00d35'],
+    ['compare/feat/base...feat/nouvelle', 'compare/feat%2Fbase...feat%2Fnouvelle'],
+  ]) {
+    assert.deepEqual(await diff('a/b', target), { repo: 'a/b', target, text });
+    const read = await link('https://github.com/a/b/' + target);
+    assert.ok(read.text.endsWith(text));
+    assert.equal(read.private, true);
+    assert.deepEqual(calls.splice(0), ['/repos/a/b/' + endpoint, '/repos/a/b/' + endpoint]);
+  }
+  assert.ok((await link('https://github.com/a/b/pull/42/files#diff-e7')).text.endsWith(text));
+  assert.deepEqual(calls, ['/repos/a/b/pulls/42']);
+});
+
+test('les cibles de diff sont validées avant tout accès au compte local', async () => {
+  let calls = 0;
+  const options = { auth: async () => { calls++; throw new Error('appel inattendu'); } };
+  const diff = createGithubDiffReader(options);
+  const link = createGithubReader(options);
+  for (const target of [undefined, ['pull/2'], 'pull/0', 'pull/42/files', 'pull/2/merge', 'commit/main', 'commit/aabbcc',
+    'compare/../a...main', 'compare/a...b...c', 'compare/a...b?x', 'compare/a...b#c', 'compare/a...%2F', 'compare/...main']) {
+    await assert.rejects(diff('a/b', target), { code: 'GITHUB_INVALID_DIFF', status: 400 });
+  }
+  for (const target of ['pull/0', 'pull/42/merge', 'commit/main', 'compare/abc', 'compare/main...%2e%2e%2fother']) {
+    await assert.rejects(link('https://github.com/a/b/' + target), { status: 400 });
+  }
+  assert.equal(calls, 0);
 });

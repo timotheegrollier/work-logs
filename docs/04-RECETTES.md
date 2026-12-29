@@ -275,7 +275,9 @@ répondent au besoin exposé dans chaque exemple.
 | **Gérer les projets → Contexte** | Enregistrer des consignes Markdown, ajouter une note et une tâche. Rouvrir, vérifier le texte intact et l’activité du projet, puis **Copier le tout**. |
 | Résumé renseigné et **Compléter** | Dans **Contexte utilisé par l’IA**, décocher une ligne d’activité puis relancer. Vérifier son absence de la demande et la présence du résumé. |
 | **Importer un .md** dans **Contexte** | Importer un long `AGENTS.md` (plus de 12 000 caractères) : le champ se remplit en entier puis **Enregistrer** le conserve. Importer un `.pdf` : refus affiché avec le motif, le champ garde son contenu. |
-| Projet relié à GitHub et demande IA | Demander à l’assistant de regarder dans un fichier nommé du dépôt (ex. `web/src/foo.ts`) : la demande part avec la description, l’arborescence racine, un extrait du README et le contenu de ce fichier. Sans `gh` (PWA), la demande part sans GitHub et sans erreur. Un autre projet relié ne part pas. |
+| Projet relié à GitHub et demande IA | Demander trois fichiers et trois rubriques dont une sur plusieurs pages. Vérifier la dernière page et la fin des textes. Les autres projets restent exclus. |
+| Revue GitHub | Demander « Analyse le diff de la PR #42 », un commit et une comparaison `main...feat/test`. Vérifier les lignes ajoutées et retirées, l’absence d’écriture et le signalement d’un diff indisponible. Arrêter pendant la lecture doit empêcher l’envoi à l’IA. |
+| Changement de projet | Masquer Procédures, choisir un projet ne contenant qu’une procédure, revenir au précédent. Le panneau reste masqué. Refaire le trajet panneau ouvert. Vérifier qu’ouvrir une procédure depuis une tâche déplie toujours la colonne. |
 | Fiche projet avec une contrainte métier | La proposition respecte cette contrainte. |
 | Source décochée puis nouvelle demande | Ni extrait, titre spécifique ni ancienne proposition dérivée n'est réenvoyé par les sources ou leur vocabulaire. |
 | « Plus court » sur une correction | Réduit la longueur sans changer commandes, valeurs ou sens. |

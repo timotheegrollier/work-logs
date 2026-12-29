@@ -731,6 +731,7 @@ export const localApi: Api = {
   },
   githubOverview: githubAccountUnavailable,
   githubFile: githubAccountUnavailable,
+  githubDiff: githubAccountUnavailable,
   githubPullDetail: githubAccountUnavailable,
   githubMergePull: githubAccountUnavailable,
   githubPostComment: githubAccountUnavailable,

@@ -1546,3 +1546,33 @@ test('assistant : lie une note existante et signale une validation partielle san
     await cleanProject(page, request, project.id);
   }
 });
+
+test('assistant : analyse le diff demandé sur le seul dépôt du projet affiché', async ({ page, request }) => {
+  const repo = 'atelier/pompe';
+  const project = await post(request, '/api/projects', { name: 'Projet de la pompe', github_repo: repo });
+  try {
+    const entry = await post(request, '/api/entries', { title: 'Journal des réglages', project_id: project.id });
+    await configure(page, project.id, entry.id);
+    const reads: string[] = [];
+    await page.route('**/api/projects/*/github/**', (route) => {
+      const url = new URL(route.request().url());
+      reads.push(url.pathname + url.search);
+      if (url.pathname.endsWith('/overview')) {
+        return route.fulfill({ json: { repo, readme: 'Automate de la pompe', tree: [], branches: ['main'] } });
+      }
+      const target = url.searchParams.get('target');
+      return route.fulfill({ json: { repo, target, text: 'diff --git a/pompe.js b/pompe.js\n@@ -1 +1 @@\n-pression = 2\n+pression = 3' } });
+    });
+    const prompts = await stubAssistant(page, { reply: 'Dans pompe.js la pression passe de 2 à 3.' });
+    await page.goto('/');
+    await page.getByRole('banner').getByRole('button', { name: 'Ouvrir l’assistant IA', exact: true }).click();
+    await messageField(page).fill('Analyse le diff de la PR #42');
+    await messageField(page).press('Enter');
+    await expect(assistant(page).getByText('Dans pompe.js la pression passe de 2 à 3.', { exact: true })).toBeVisible();
+    expect(reads).toEqual([`/api/projects/${project.id}/github/overview`, `/api/projects/${project.id}/github/diff?target=pull%2F42`]);
+    expect(prompts[0]).toContain('-pression = 2');
+    expect(prompts[0]).toContain('+pression = 3');
+  } finally {
+    await cleanProject(page, request, project.id);
+  }
+});
