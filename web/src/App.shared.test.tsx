@@ -1245,7 +1245,10 @@ describe('dossier partagé', { timeout: 30_000 }, () => {
     await waitFor(async () => expect(await linksOf('pr_p')).toEqual(['Bassin/Filtres', 'Bassin/Pompes']), partage);
 
     fireEvent.click(await (await tree()).findByRole('button', { name: 'Renommer ou supprimer Atelier' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Supprimer Atelier du partage' }));
+    // Les liens sont à jour avant la fin du renommage : d'ici là, le bouton est désactivé et le clic se perd.
+    const remove = screen.getByRole('button', { name: 'Supprimer Atelier du partage' });
+    await waitFor(() => expect(remove).toBeEnabled(), partage);
+    fireEvent.click(remove);
     await waitFor(async () => expect(await linksOf('pr_a')).toEqual(['Bureau']), partage);
     expect(await linksOf('pr_x')).toEqual(['Bureau']);
   });
