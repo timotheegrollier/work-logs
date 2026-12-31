@@ -155,7 +155,8 @@ Le job `repos` tourne si le run déclencheur a réussi, ou sur un dispatch. Il a
    puis `worklogs.repo` (`gpgcheck=0`) et `worklogs.list` (`[trusted=yes]`) ;
 7. test dnf dans `fedora:44`, puis test apt dans `ubuntu:24.04`, sur le dépôt local ; avec une
    seule version gardée, chacun installe au lieu de mettre à niveau (D3) ;
-8. commit `depots: <tag> (dnf + apt, <KEEP> versions gardées)` et push sur `gh-pages` ;
+8. commit `depots: <tag> (dnf + apt, <KEEP> versions gardées)`, qui remplace l'unique commit de
+   `gh-pages` (push forcé, [05-DECISIONS.md](05-DECISIONS.md) §115) ;
 9. `node scripts/verify-repo.mjs "$TAG" "$PAGES"` : 10 min au plus, un essai toutes les 15 s ;
 10. échec explicite si le dépôt apt a été sauté.
 
@@ -403,7 +404,8 @@ silence au commit de version, avec un lien `compare/...vX.Y.Z` cassé. Les deux 
 `fetch-depth: 0` mais ajoutent `filter: blob:none` : les commits et les tags sont là, les blobs de
 `gh-pages` ne sont plus téléchargés. Avant, le checkout faisait l'essentiel du chemin rapide :
 299 s sur les 338 s du job `release` de la v0.74.0, dont le délai est de 10 min ; 122 s dans
-« Dépôts ». Le gain du checkout partiel n'est pas encore mesuré.
+« Dépôts ». Le gain du checkout partiel n'est pas encore mesuré. Depuis le §115, « Dépôts » ne laisse
+plus qu'un commit sur `gh-pages` : l'historique binaire disparaît à la première publication.
 
 **D9. `precheck` ne vérifie pas que l'artefact existe encore** (`release.yml:45-51,98`,
 `ci.yml:85`). L'artefact `linux-packages` vit 14 jours. Lecture du code, non observé. *Effet :*

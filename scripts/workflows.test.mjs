@@ -1,7 +1,10 @@
 // Tests unitaires des workflows GitHub Actions.
 // Validation statique : YAML parse, structure attendue, variables/secrets présents.
 // Ces tests compensent l'absence d'analyseur de workflows (actionlint) dans les outils.
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -70,12 +73,38 @@ describe('workflow Dépôts (vérification des URLs publiques)', () => {
   });
 
   test('vérifie les URLs publiques après le push, avec un échec explicite', () => {
-    const push = content.indexOf('git push origin gh-pages');
+    const push = content.indexOf('origin publication:gh-pages');
     const verify = content.indexOf('node scripts/verify-repo.mjs');
     assert.ok(push >= 0, 'le push gh-pages existe');
     assert.ok(verify > push, 'la vérification suit le push');
     assert.match(content, /"\$TAG" "\$PAGES"/);
     assert.match(content, /--skip-deb/);
+  });
+
+  test('publier remplace l’unique commit de gh-pages et garde le reste de la branche', () => {
+    const { run } = yaml.load(content).jobs.repos.steps.find((step) => step.name === 'Publier sur gh-pages');
+    const dir = mkdtempSync(path.join(tmpdir(), 'worklogs-gh-pages-'));
+    const bash = (script, env) => execFileSync('bash', ['-ec', script], { cwd: dir, encoding: 'utf8', env: { ...process.env, ...env } }).trim();
+    const clone = 'rm -rf .pages; git clone -q --branch gh-pages --depth 1 "file://$PWD/origin.git" .pages';
+    try {
+      bash(`git init -q --bare origin.git
+        git init -q -b gh-pages source; cd source
+        mkdir rpm deb; echo page > index.html; echo 1 > rpm/a-1.rpm; echo 1 > deb/a-1.deb
+        git add -A; git -c user.name=t -c user.email=t@t commit -q -m v1
+        git push -q ../origin.git gh-pages`);
+      for (const v of ['2', '3']) {
+        bash(`${clone}; rm .pages/*/a-*; echo ${v} > .pages/rpm/a-${v}.rpm; echo ${v} > .pages/deb/a-${v}.deb`);
+        bash(run, { TAG: `v${v}`, KEEP: '1' });
+        assert.equal(bash('git -C origin.git rev-list --count gh-pages'), '1', 'aucun historique');
+        assert.deepEqual(bash('git -C origin.git ls-tree -r --name-only gh-pages').split('\n'), [`deb/a-${v}.deb`, 'index.html', `rpm/a-${v}.rpm`]);
+      }
+      const before = bash('git -C origin.git rev-parse gh-pages');
+      bash(clone);
+      assert.match(bash(run, { TAG: 'v3', KEEP: '1' }), /rien de neuf/);
+      assert.equal(bash('git -C origin.git rev-parse gh-pages'), before, 'rien de neuf, rien de poussé');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('le vérificateur attend un délai borné et échoue explicitement', () => {

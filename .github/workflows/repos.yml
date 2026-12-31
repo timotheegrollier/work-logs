@@ -153,13 +153,17 @@ jobs:
           test -x /opt/WorkLogs/worklogs && echo APT-OK
           CONTAINER
 
+      # gh-pages ne garde qu'un seul commit, remplacé à chaque version : sinon les
+      # paquets purgés restent dans son historique (~175 Mo par version, §115).
       - name: Publier sur gh-pages
         run: |
           cd .pages
           git add -A rpm deb
+          git diff --cached --quiet && { echo "rien de neuf"; exit 0; }
+          git checkout -q --orphan publication
           git -c user.name='github-actions[bot]' -c user.email='github-actions[bot]@users.noreply.github.com' \
-            commit -m "depots: $TAG (dnf + apt, $KEEP versions gardées)" || { echo "rien de neuf"; exit 0; }
-          git push origin gh-pages
+            commit -q -m "depots: $TAG (dnf + apt, $KEEP versions gardées)"
+          git push --force-with-lease=gh-pages origin publication:gh-pages
           du -sh rpm deb
 
       # raw.githubusercontent.com peut servir la branche avec un léger retard :

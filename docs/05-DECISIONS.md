@@ -4653,3 +4653,21 @@ le journal dans les appels intermédiaires. Le quota habituel s’applique à ch
 Au-delà de 20 parties, il refuse avant le premier appel : la synthèse ne tiendrait plus dans
 une demande et un diff de 16 Mio épuiserait seul le quota du jour.
 Les autres fournisseurs gardent leurs propres capacités.
+
+## 115. gh-pages sans historique — 2026-12-31
+
+`gh-pages` sert les dépôts dnf et apt. Chaque version y remplaçait ses deux paquets, mais Git
+gardait les anciens : 113 `.deb` et 113 `.rpm`, 19,6 Go dans un clone complet, contre 39 Mo
+pour tout le reste. GitHub annonçait 22,5 Go.
+
+« Dépôts » publie donc un commit unique, sans parent, poussé en force avec `--force-with-lease`.
+Les adresses apt et dnf ne changent pas : elles désignent la branche, pas un commit. Les
+anciennes versions restent dans les releases GitHub, qui portent chacune leur `.deb` et leur `.rpm`.
+
+**Ce qu’on perd.** Plus de `git revert` sur `gh-pages` pour revenir à la version précédente :
+corriger, c’est publier une nouvelle version. GitHub libère l’espace à son rythme.
+
+**Clones existants.** `gh-pages` n’a rien d’utile en local. Pour ne plus la télécharger :
+`git config --add remote.origin.fetch '^refs/heads/gh-pages'`, puis
+`git update-ref -d refs/remotes/origin/gh-pages`. L’espace revient au `git gc` suivant, qui
+efface aussi les commits orphelins (stashs abandonnés) : les sauvegarder avant si besoin.
