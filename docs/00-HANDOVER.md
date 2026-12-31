@@ -1,5 +1,15 @@
 # 🤝 WorkLogs — fiche de relève (LIRE EN PREMIER)
 
+## Dépôts : gh-pages sans historique — 2026-12-31, sans nouvelle version
+
+- « Dépôts » remplace l’unique commit de `gh-pages` à chaque version, au lieu d’empiler
+  environ 175 Mo de paquets (§115). Adresses apt et dnf inchangées. L’effet se verra à la
+  première publication après la fusion : vérifier alors que « Dépôts » est vert.
+- `./scripts/check.sh` vert, ses trois parties lancées séparément. **2 566 tests** dont un
+  échec attendu (423 API · 1 797 front · 52 desktop · 62 scripts · 45 Worker · 11 relais ·
+  154 navigateur · 22 Electron). Test : `workflows` (l’étape de publication exécutée sur un
+  dépôt jetable).
+
 ## Assistant GitHub et panneau Procédures — 2026-12-29, v0.114.0
 
 - Les demandes du projet reçoivent le README et les noms de branches et fichiers

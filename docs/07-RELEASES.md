@@ -450,7 +450,8 @@ Tout poste activé avant le 2026-11-10 est concerné. Aucun mécanisme de migrat
   jamais supprimés), ce qui ralentissait chaque clone et chaque déploiement. `prune-repo.mjs` trie
   en semver, pas en texte : sinon `0.6.9` passerait après `0.6.10`, et la purge supprimerait la
   mauvaise version. Une seule version est gardée depuis `4b5e3c5`, ce qui a vidé le test de mise à
-  niveau (06, D3). La purge vide l'arbre, pas l'historique de `gh-pages` (06, D8).
+  niveau (06, D3). La purge vide l'arbre, pas l'historique : c'est le commit unique, poussé en
+  force, qui empêche `gh-pages` de grossir (05, §115).
 - **Déploiement Pages bloqué puis annulé** (2026-11-06, v0.72.0). Le job `deploy` de
   `pages-build-deployment` est resté 10 min en `updating_pages`, puis s'est annulé (« Timeout
   reached »). « Dépôts » a alors échoué à juste titre sur sa vérification publique. Relancer ne
