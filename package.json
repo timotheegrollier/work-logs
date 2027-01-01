@@ -32,7 +32,7 @@
     "concurrently": "^10.0.7",
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
-    "wrangler": "^4.169.0"
+    "wrangler": "^4.177.0"
   },
   "author": "Timothée Grollier <timotheegrollier@gmail.com>",
   "homepage": "https://github.com/timotheegrollier/work-logs",
